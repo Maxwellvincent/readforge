@@ -1,16 +1,11 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { hasLLM, llm, MODEL, textOf } from "./ai/client";
 import type { CARSQuestion, PassageAnalysis, EssayType } from "@/types";
 import { detectRhetoricalCues, isKeySentence } from "./cambridge/rhetorical-cues";
 import { splitIntoParagraphs, splitIntoSentences, getTopicSentence, getConclusionSentence } from "./cambridge/key-clause";
 import { calculateFleschScore, fleschToLevel } from "./utils";
 import { bridgeComplete } from "./llmBridge";
 
-// The SDK reads ANTHROPIC_BASE_URL from env on its own, so pointing this at an
-// Anthropic-wire-compatible endpoint (e.g. https://api.moonshot.ai/anthropic) is
-// purely an env change — ANTHROPIC_BASE_URL + ANTHROPIC_MODEL, no code edit.
-const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-
-const MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-4-6";
+// Provider (Ollama cloud or Anthropic) is chosen from env in ./ai/client.
 
 /**
  * One completion, local-first.
@@ -32,20 +27,20 @@ async function complete(opts: {
   });
   if (viaBridge) return viaBridge;
 
-  if (!process.env.ANTHROPIC_API_KEY) {
+  if (!hasLLM()) {
     throw new Error(
-      "No LLM available: llm-bridge is unreachable and ANTHROPIC_API_KEY is not set."
+      "No LLM available: llm-bridge is unreachable and neither OLLAMA_API_KEY nor ANTHROPIC_API_KEY is set."
     );
   }
 
-  const response = await client.messages.create({
+  const response = await llm.messages.create({
     model: MODEL,
     max_tokens: opts.maxTokens,
     system: opts.system,
     messages: [{ role: "user", content: opts.prompt }],
   });
 
-  return response.content[0].type === "text" ? response.content[0].text : "";
+  return textOf(response.content);
 }
 
 export async function analyzePassage(text: string): Promise<PassageAnalysis> {

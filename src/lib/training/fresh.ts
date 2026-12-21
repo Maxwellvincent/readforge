@@ -1,0 +1,185 @@
+import Parser from "rss-parser";
+import { RSS_FEEDS, articleFromRSSItem } from "@/lib/rss";
+import { extractArticleText } from "@/lib/articleText";
+import type { Article } from "@/types";
+import { wordCount } from "./skills";
+import { fetchPapers, searchPapers, type PaperSummary } from "./pubmed";
+
+const parser = new Parser({
+  customFields: { item: [["content:encoded", "content:encoded"]] },
+  timeout: 8000,
+});
+
+const MIN_WORDS = 160;
+const TARGET_WORDS = 220;
+const MAX_WORDS = 280;
+
+export interface SourceText {
+  key: string; // stable id for "already seen"
+  title: string;
+  text: string; // the excerpt to read
+  source: { name: string; url: string };
+  domain: "medical" | "nonmedical";
+}
+
+/** Something the interest feed lists and the Scouter can train on. */
+export interface FeedItem {
+  kind: "paper" | "article";
+  key: string;
+  title: string;
+  source: string;
+  url: string;
+  date: string;
+  summary: string;
+}
+
+function shuffle<T>(xs: T[]): T[] {
+  const a = [...xs];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+/**
+ * Cut a contiguous ~220-word excerpt that starts and ends on sentence
+ * boundaries. Starts a little way in (skipping the lede) when the article
+ * is long enough, so passages don't all read like intros.
+ */
+export function excerpt(text: string): string | null {
+  const sentences = text.replace(/\s+/g, " ").match(/[^.!?]+[.!?]+["')\]]*\s*/g) ?? [];
+  if (sentences.length < 4) return null;
+  const total = wordCount(text);
+  const startAt = total > TARGET_WORDS * 3 ? Math.min(3, Math.floor(sentences.length / 4)) : 0;
+  let out = "";
+  for (let i = startAt; i < sentences.length; i++) {
+    const next = out + sentences[i];
+    if (wordCount(next) > MAX_WORDS && wordCount(out) >= MIN_WORDS) break;
+    out = next;
+    if (wordCount(out) >= TARGET_WORDS) break;
+  }
+  out = out.trim();
+  return wordCount(out) >= MIN_WORDS ? out : null;
+}
+
+async function feedArticles(feeds = RSS_FEEDS, perFeed = 15): Promise<Article[]> {
+  const results = await Promise.allSettled(
+    feeds.map(async (feed) => {
+      const parsed = await parser.parseURL(feed.url);
+      return parsed.items.slice(0, perFeed).map((item) => articleFromRSSItem(item, feed));
+    })
+  );
+  return results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+}
+
+// Most feeds only carry a short teaser, so fall back to the full page.
+async function articleText(a: Article): Promise<string | null> {
+  if (wordCount(a.content) >= MIN_WORDS + 40) return a.content;
+  try {
+    const full = await extractArticleText(a.source_url, 7000);
+    return full.wordCount >= MIN_WORDS + 40 ? full.text : null;
+  } catch {
+    return null;
+  }
+}
+
+async function firstUsableArticle(candidates: Article[], exclude: string[], domain: SourceText["domain"]) {
+  let tries = 0;
+  for (const a of candidates) {
+    if (exclude.includes(a.id) || tries >= 5) continue;
+    tries++;
+    const text = await articleText(a);
+    const cut = text && excerpt(text);
+    if (cut) {
+      return { key: a.id, title: a.title, text: cut, source: { name: a.source, url: a.source_url }, domain } satisfies SourceText;
+    }
+  }
+  return null;
+}
+
+/** A random recent article from the Library feeds (non-medical control). */
+export async function pickFreshArticle(exclude: string[] = []): Promise<SourceText | null> {
+  const articles = shuffle(await feedArticles(shuffle(RSS_FEEDS).slice(0, 4)));
+  return firstUsableArticle(articles, exclude, "nonmedical");
+}
+
+// ── Interests ──
+
+function keywords(interests: string[]): string[] {
+  const stop = new Set(["in", "and", "or", "the", "of", "for", "on", "at", "to", "a", "an", "with", "play"]);
+  return [...new Set(interests.flatMap((i) => i.toLowerCase().split(/[^a-z0-9]+/)).filter((w) => w.length > 1 && !stop.has(w)))];
+}
+
+function matchesInterests(a: Article, words: string[]): number {
+  const hay = `${a.title} ${a.excerpt}`.toLowerCase();
+  return words.filter((w) => new RegExp(`\\b${w}\\b`).test(hay)).length;
+}
+
+function paperToSource(p: PaperSummary): SourceText | null {
+  const text = excerpt(p.abstract) ?? (wordCount(p.abstract) >= 120 ? p.abstract : null);
+  if (!text) return null;
+  return { key: `pmid:${p.pmid}`, title: p.title, text, source: { name: p.journal || "PubMed", url: p.url }, domain: "medical" };
+}
+
+/** Latest papers and articles that match the interests, newest first. */
+export async function interestFeed(interests: string[]): Promise<FeedItem[]> {
+  if (interests.length === 0) return [];
+  const words = keywords(interests);
+  const [papers, articles] = await Promise.all([
+    searchPapers(interests, 12).catch(() => [] as PaperSummary[]),
+    feedArticles(RSS_FEEDS, 20).catch(() => [] as Article[]),
+  ]);
+  const paperItems: FeedItem[] = papers.map((p) => ({
+    kind: "paper",
+    key: `pmid:${p.pmid}`,
+    title: p.title,
+    source: p.journal || "PubMed",
+    url: p.url,
+    date: p.date,
+    summary: p.abstract.slice(0, 280),
+  }));
+  const articleItems: FeedItem[] = articles
+    .map((a) => ({ a, score: matchesInterests(a, words) }))
+    .filter((x) => x.score >= Math.min(2, words.length))
+    .sort((x, y) => y.score - x.score)
+    .slice(0, 10)
+    .map(({ a }) => ({
+      kind: "article",
+      key: a.id,
+      title: a.title,
+      source: a.source,
+      url: a.source_url,
+      date: a.published_at,
+      summary: a.excerpt,
+    }));
+  return [...paperItems, ...articleItems];
+}
+
+/** A passage on one of the interests: a recent paper abstract or a matching article. */
+export async function pickInterestPassage(interests: string[], exclude: string[] = []): Promise<SourceText | null> {
+  const papers = shuffle(await searchPapers(interests, 20).catch(() => [] as PaperSummary[]));
+  for (const p of papers) {
+    if (exclude.includes(`pmid:${p.pmid}`)) continue;
+    const s = paperToSource(p);
+    if (s) return s;
+  }
+  const words = keywords(interests);
+  const matching = (await feedArticles()).filter((a) => matchesInterests(a, words) > 0);
+  return firstUsableArticle(shuffle(matching), exclude, "medical");
+}
+
+/** A passage from one specific feed item (the "Train on this" button). */
+export async function passageFromItem(item: Pick<FeedItem, "kind" | "key" | "title" | "source" | "url">): Promise<SourceText | null> {
+  if (item.kind === "paper") {
+    const [p] = await fetchPapers([item.key.replace(/^pmid:/, "")]);
+    return p ? paperToSource(p) : null;
+  }
+  try {
+    const full = await extractArticleText(item.url, 9000);
+    const cut = excerpt(full.text);
+    return cut ? { key: item.key, title: item.title, text: cut, source: { name: item.source, url: item.url }, domain: "medical" } : null;
+  } catch {
+    return null;
+  }
+}
