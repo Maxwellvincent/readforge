@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  ChevronRight,
   BookOpen,
   LayoutDashboard,
   Library,
@@ -10,14 +11,18 @@ import {
   Layers,
   Target,
   User,
+  Flame,
+  Gauge,
   LogOut,
 } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
+import { signOut as firebaseSignOut } from "@/lib/firebase/auth-actions";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/train", label: "Training Grounds", icon: Flame },
+  { href: "/train/power", label: "Power Level", icon: Gauge },
   { href: "/library", label: "Article Library", icon: Library },
   { href: "/speed", label: "Speed Trainer", icon: Zap },
   { href: "/grammar", label: "Grammar", icon: Layers },
@@ -27,10 +32,9 @@ const NAV_ITEMS = [
 export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
-  const supabase = createClient();
 
   async function signOut() {
-    await supabase.auth.signOut();
+    await firebaseSignOut();
     router.push("/");
     router.refresh();
   }
@@ -48,20 +52,27 @@ export function Sidebar() {
       {/* Nav */}
       <nav className="flex-1 py-4 px-3 space-y-0.5 overflow-y-auto">
         {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
-          const active = pathname === href || pathname.startsWith(href + "/");
+          const matches = (h: string) => pathname === h || pathname.startsWith(h + "/");
+          // Highlight only the most specific match (/train vs /train/power).
+          const active =
+            matches(href) &&
+            !NAV_ITEMS.some((o) => o.href.length > href.length && o.href.startsWith(href) && matches(o.href));
           return (
             <Link
               key={href}
               href={href}
+              aria-current={active ? "page" : undefined}
               className={cn(
-                "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
+                // Brief: 8px radius, pale sage fill when active, small right chevron.
+                "group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors duration-150",
                 active
-                  ? "bg-primary/15 text-primary"
-                  : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                  ? "bg-sidebar-accent text-foreground"
+                  : "text-sidebar-foreground hover:bg-[color-mix(in_oklab,var(--sage)_18%,transparent)] hover:text-foreground"
               )}
             >
               <Icon className="w-4 h-4 shrink-0" />
-              {label}
+              <span className="flex-1">{label}</span>
+              {active && <ChevronRight className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />}
             </Link>
           );
         })}
@@ -74,7 +85,7 @@ export function Sidebar() {
           className={cn(
             "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
             pathname === "/profile"
-              ? "bg-primary/15 text-primary"
+              ? "bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] text-primary"
               : "text-sidebar-foreground hover:bg-sidebar-accent"
           )}
         >

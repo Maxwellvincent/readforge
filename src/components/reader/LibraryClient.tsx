@@ -11,13 +11,20 @@ import type { Article, ReadingLevel } from "@/types";
 import { levelLabel, levelBadgeColor, estimateReadTime, countWords, calculateFleschScore, fleschToLevel } from "@/lib/utils";
 import { format } from "date-fns";
 import { RSS_FEEDS } from "@/lib/rss";
-import { createClient } from "@/lib/supabase/client";
+import {
+  addReadingSession,
+  fetchDocuments,
+  removeBookmark,
+  saveBookmark,
+  updateProfile,
+} from "@/lib/db/client";
+import type { Bookmark as SavedBookmark } from "@/lib/db/types";
 
 interface Props {
   userId: string | null;
   initialInterests: string[];
-  savedBookmarks: Record<string, unknown>[];
-  initialReadwiseToken?: string | null;
+  savedBookmarks: SavedBookmark[];
+  readwiseConnected?: boolean;
   initialGoodreadsUserId?: string | null;
 }
 
@@ -108,8 +115,7 @@ function articleMatchesInterests(article: Article, interests: string[]): boolean
 
 type Tab = "foryou" | "all" | "saved" | "uploads" | "gutenberg" | "openlibrary" | "goodreads" | "readwise";
 
-export function LibraryClient({ userId, initialInterests, savedBookmarks, initialReadwiseToken, initialGoodreadsUserId }: Props) {
-  const supabase = createClient();
+export function LibraryClient({ userId, initialInterests, savedBookmarks, readwiseConnected, initialGoodreadsUserId }: Props) {
   const [tab, setTab] = useState<Tab>(initialInterests.length > 0 ? "foryou" : "all");
   const [articles, setArticles] = useState<Article[]>([]);
   const [loading, setLoading] = useState(true);
@@ -119,10 +125,10 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
   const [interests, setInterests] = useState<string[]>(initialInterests);
   const [showInterestPicker, setShowInterestPicker] = useState(false);
   const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(
-    new Set(savedBookmarks.map((b) => b.article_id as string))
+    new Set(savedBookmarks.map((b) => b.articleId))
   );
   const [bookmarkData, setBookmarkData] = useState<Article[]>(
-    savedBookmarks.map((b) => b.article_data as unknown as Article)
+    savedBookmarks.map((b) => b.articleData as unknown as Article)
   );
 
   // Upload state
@@ -155,12 +161,12 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
   const [olLoadingId, setOlLoadingId] = useState<string | null>(null);
 
   // Readwise state
-  const [rwToken] = useState(initialReadwiseToken ?? "");
+  // The Readwise token stays server-side; the client only knows connected-or-not.
   const [rwDocs, setRwDocs] = useState<ReadwiseDoc[]>([]);
   const [rwLoading, setRwLoading] = useState(false);
   const [rwError, setRwError] = useState("");
   const [rwLocation, setRwLocation] = useState<"later" | "shortlist" | "archive" | "new">("later");
-  const rwConnected = !!rwToken;
+  const rwConnected = Boolean(readwiseConnected);
 
   const fetchArticles = useCallback(async () => {
     setLoading(true);
@@ -181,14 +187,10 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
   const fetchUserDocs = useCallback(async () => {
     if (!userId) return;
     setDocsLoading(true);
-    const { data } = await supabase
-      .from("user_documents")
-      .select("*")
-      .eq("user_id", userId)
-      .order("uploaded_at", { ascending: false });
-    setUserDocs(data ?? []);
+    const docs = await fetchDocuments(userId);
+    setUserDocs(docs as unknown as Record<string, unknown>[]);
     setDocsLoading(false);
-  }, [userId, supabase]);
+  }, [userId]);
 
   useEffect(() => { fetchArticles(); }, [fetchArticles]);
   useEffect(() => { if (tab === "uploads") fetchUserDocs(); }, [tab, fetchUserDocs]);
@@ -323,13 +325,13 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
   }
 
   async function fetchReadwise(locationOverride?: string) {
-    const token = rwToken;
-    if (!token) return;
+    if (!rwConnected) return;
     setRwLoading(true);
     setRwError("");
     try {
       const loc = locationOverride ?? rwLocation;
-      const res = await fetch(`/api/readwise?token=${encodeURIComponent(token)}&location=${loc}`);
+      // No token in the URL — the route reads it from the private doc by session uid.
+      const res = await fetch(`/api/readwise?location=${loc}`);
       const data = await res.json();
       if (data.error) throw new Error(data.error);
       setRwDocs(data.results ?? []);
@@ -368,22 +370,18 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
   async function saveInterests(updated: string[]) {
     setInterests(updated);
     if (!userId) return;
-    await supabase.from("profiles").update({ interests: updated }).eq("id", userId);
+    await updateProfile(userId, { interests: updated });
   }
 
   async function toggleBookmark(article: Article) {
     if (!userId) return;
     const isBookmarked = bookmarkedIds.has(article.id);
     if (isBookmarked) {
-      await supabase.from("bookmarks").delete().eq("user_id", userId).eq("article_id", article.id);
+      await removeBookmark(userId, article.id);
       setBookmarkedIds((prev) => { const n = new Set(prev); n.delete(article.id); return n; });
       setBookmarkData((prev) => prev.filter((a) => a.id !== article.id));
     } else {
-      await supabase.from("bookmarks").upsert({
-        user_id: userId,
-        article_id: article.id,
-        article_data: article as unknown as Record<string, unknown>,
-      });
+      await saveBookmark(userId, article.id, article as unknown as Record<string, unknown>);
       setBookmarkedIds((prev) => new Set([...prev, article.id]));
       setBookmarkData((prev) => [article, ...prev]);
     }
@@ -391,10 +389,12 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
 
   async function logView(articleId: string) {
     if (!userId) return;
-    await supabase.from("reading_sessions").insert({
-      user_id: userId,
-      article_id: articleId,
-    }).then(() => {});
+    await addReadingSession(userId, {
+      articleId,
+      wordsRead: 0,
+      mode: "analytical",
+      cambridgeModeOn: false,
+    });
   }
 
   async function handleUpload() {
@@ -460,7 +460,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
         <div className="flex gap-2">
           <button
             onClick={() => setShowUpload(true)}
-            className="flex items-center gap-2 text-sm bg-primary/15 border border-primary/30 text-primary hover:bg-primary/25 transition-colors rounded-lg px-3 py-2"
+            className="flex items-center gap-2 text-sm bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] border border-primary/30 text-primary hover:bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] transition-colors rounded-lg px-3 py-2"
           >
             <Upload className="w-4 h-4" /> Upload
           </button>
@@ -482,7 +482,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
             <button
               key={interest}
               onClick={() => saveInterests(interests.filter((i) => i !== interest))}
-              className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-primary/15 border border-primary/30 text-primary hover:bg-primary/25 transition-colors"
+              className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] border border-primary/30 text-primary hover:bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] transition-colors"
             >
               {interest} <X className="w-3 h-3" />
             </button>
@@ -503,7 +503,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
                   saveInterests([...interests, interest]);
                   if (tab === "all" && interests.length === 0) setTab("foryou");
                 }}
-                className="text-xs px-3 py-1.5 rounded-full border border-border text-muted-foreground hover:bg-primary/10 hover:border-primary/30 hover:text-primary transition-colors"
+                className="text-xs px-3 py-1.5 rounded-full border border-border text-muted-foreground hover:bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] hover:border-primary/30 hover:text-primary transition-colors"
               >
                 {interest}
               </button>
@@ -530,7 +530,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
             <t.icon className="w-3.5 h-3.5" />
             {t.label}
             {t.count > 0 && (
-              <span className={`text-xs px-1.5 py-0.5 rounded-full ${tab === t.id ? "bg-primary/20" : "bg-muted"}`}>
+              <span className={`text-xs px-1.5 py-0.5 rounded-full ${tab === t.id ? "bg-[color-mix(in_oklab,var(--sage)_28%,transparent)]" : "bg-muted"}`}>
                 {t.count}
               </span>
             )}
@@ -547,7 +547,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search articles, topics, sources..."
-            className="w-full bg-input border border-border rounded-lg pl-9 pr-3.5 py-2 text-sm outline-none focus:border-primary transition-colors"
+            className="w-full bg-card border border-border rounded-lg pl-9 pr-3.5 py-2 text-sm outline-none focus:border-primary transition-colors"
           />
         </div>
         {tab !== "uploads" && (
@@ -555,7 +555,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
             <select
               value={level}
               onChange={(e) => setLevel(e.target.value as ReadingLevel | "all")}
-              className="bg-input border border-border rounded-lg px-3.5 py-2 text-sm outline-none focus:border-primary transition-colors"
+              className="bg-card border border-border rounded-lg px-3.5 py-2 text-sm outline-none focus:border-primary transition-colors"
             >
               <option value="all">All Levels</option>
               {["elementary","middle","high-school","college","graduate","professional"].map((l) => (
@@ -565,7 +565,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
             <select
               value={source}
               onChange={(e) => setSource(e.target.value)}
-              className="bg-input border border-border rounded-lg px-3.5 py-2 text-sm outline-none focus:border-primary transition-colors"
+              className="bg-card border border-border rounded-lg px-3.5 py-2 text-sm outline-none focus:border-primary transition-colors"
             >
               <option value="all">All Sources</option>
               {RSS_FEEDS.map((f) => (
@@ -660,14 +660,14 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
             <p className="text-sm text-muted-foreground">{userDocs.length} uploaded document{userDocs.length !== 1 ? "s" : ""}</p>
             <button
               onClick={() => setShowUpload(true)}
-              className="flex items-center gap-2 text-sm bg-primary/15 border border-primary/30 text-primary hover:bg-primary/25 transition-colors rounded-lg px-3 py-1.5"
+              className="flex items-center gap-2 text-sm bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] border border-primary/30 text-primary hover:bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] transition-colors rounded-lg px-3 py-1.5"
             >
               <Plus className="w-4 h-4" /> Upload New
             </button>
           </div>
           {docsLoading ? (
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {[1,2,3].map((i) => <div key={i} className="bg-card border border-border rounded-2xl p-5 animate-pulse h-40" />)}
+              {[1,2,3].map((i) => <div key={i} className="bg-card border border-border rounded-[10px] p-5 animate-pulse h-40" />)}
             </div>
           ) : userDocs.length === 0 ? (
             <div className="text-center py-16 text-muted-foreground">
@@ -687,27 +687,27 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
                   content: d.content as string,
                   excerpt: (d.content as string).slice(0, 150) + "...",
                   author: (d.author as string) ?? "",
-                  published_at: d.uploaded_at as string,
+                  published_at: d.uploadedAt as string,
                   topic: [],
-                  reading_level: (d.reading_level as string) as import("@/types").ReadingLevel,
-                  flesch_score: d.flesch_score as number,
-                  word_count: d.word_count as number,
-                  estimated_wpm: d.word_count as number,
+                  reading_level: (d.readingLevel as string) as import("@/types").ReadingLevel,
+                  flesch_score: d.fleschScore as number,
+                  word_count: d.wordCount as number,
+                  estimated_wpm: d.wordCount as number,
                   essay_type: "expository",
                   image_url: "",
-                  cached_at: d.uploaded_at as string,
+                  cached_at: d.uploadedAt as string,
                 };
                 return (
                   <Link
                     key={d.id as string}
                     href={`/library/${article.id}?data=${encodeURIComponent(JSON.stringify(article))}`}
-                    className="bg-card border border-border rounded-2xl p-5 hover:border-primary/40 transition-all group flex flex-col"
+                    className="bg-card border border-border rounded-[10px] p-5 hover:border-primary/40 transition-all group flex flex-col"
                   >
                     <div className="flex items-start gap-2 mb-2">
                       <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${levelBadgeColor(article.reading_level)}`}>
                         {levelLabel(article.reading_level)}
                       </span>
-                      <span className="text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-full">
+                      <span className="text-xs bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] text-primary px-2 py-0.5 rounded-full">
                         {String(d.file_type ?? "FILE").toUpperCase()}
                       </span>
                     </div>
@@ -730,7 +730,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
       {/* Upload Modal */}
       {showUpload && (
         <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-2xl p-6 w-full max-w-lg shadow-xl">
+          <div className="bg-card border border-border rounded-[10px] p-6 w-full max-w-lg shadow-xl">
             <div className="flex items-center justify-between mb-5">
               <h2 className="font-bold text-lg">Upload Document</h2>
               <button onClick={() => { setShowUpload(false); setUploadError(""); }} className="text-muted-foreground hover:text-foreground">
@@ -752,7 +752,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
                   value={uploadTitle}
                   onChange={(e) => setUploadTitle(e.target.value)}
                   placeholder="Document title (auto-detected from filename)"
-                  className="w-full bg-input border border-border rounded-lg px-3.5 py-2.5 text-sm outline-none focus:border-primary transition-colors"
+                  className="w-full bg-card border border-border rounded-lg px-3.5 py-2.5 text-sm outline-none focus:border-primary transition-colors"
                 />
               </div>
               <div>
@@ -762,7 +762,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
                   value={uploadAuthor}
                   onChange={(e) => setUploadAuthor(e.target.value)}
                   placeholder="e.g. David Hume"
-                  className="w-full bg-input border border-border rounded-lg px-3.5 py-2.5 text-sm outline-none focus:border-primary transition-colors"
+                  className="w-full bg-card border border-border rounded-lg px-3.5 py-2.5 text-sm outline-none focus:border-primary transition-colors"
                 />
               </div>
 
@@ -812,7 +812,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
                         value={uploadText}
                         onChange={(e) => setUploadText(e.target.value)}
                         placeholder="Paste article, book chapter, or any text here..."
-                        className="w-full bg-input border border-border rounded-xl px-4 py-3 text-sm outline-none focus:border-primary transition-colors h-32 resize-none"
+                        className="w-full bg-card border border-border rounded-xl px-4 py-3 text-sm outline-none focus:border-primary transition-colors h-32 resize-none"
                       />
                     </>
                   )}
@@ -844,7 +844,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
                 onChange={(e) => setGutenbergSearch(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && gutenbergSearch.trim()) searchGutenberg(gutenbergSearch); }}
                 placeholder="Search 70,000+ free books (e.g. Nietzsche, Austen, Darwin)..."
-                className="w-full bg-input border border-border rounded-lg pl-9 pr-3.5 py-2 text-sm outline-none focus:border-primary transition-colors"
+                className="w-full bg-card border border-border rounded-lg pl-9 pr-3.5 py-2 text-sm outline-none focus:border-primary transition-colors"
               />
             </div>
             <button
@@ -859,7 +859,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
 
           {gutenbergLoading ? (
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {[1,2,3,4,5,6].map((i) => <div key={i} className="bg-card border border-border rounded-2xl p-5 animate-pulse h-44" />)}
+              {[1,2,3,4,5,6].map((i) => <div key={i} className="bg-card border border-border rounded-[10px] p-5 animate-pulse h-44" />)}
             </div>
           ) : gutenbergBooks.length === 0 ? (
             <div className="text-center py-16 text-muted-foreground">
@@ -869,9 +869,9 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
           ) : (
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
               {gutenbergBooks.map((book) => (
-                <div key={book.id} className="bg-card border border-border rounded-2xl p-5 flex flex-col hover:border-primary/40 transition-all">
+                <div key={book.id} className="bg-card border border-border rounded-[10px] p-5 flex flex-col hover:border-primary/40 transition-all">
                   <div className="flex items-start gap-2 mb-2">
-                    <span className="text-xs bg-amber-500/15 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded-full">
+                    <span className="text-xs bg-card text-[var(--sand-ink)] border border-border px-2 py-0.5 rounded-full">
                       Gutenberg
                     </span>
                     <span className="text-xs text-muted-foreground">#{book.download_count?.toLocaleString()} downloads</span>
@@ -889,7 +889,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
                   <button
                     onClick={() => openGutenbergBook(book)}
                     disabled={loadingBookId === book.id}
-                    className="w-full flex items-center justify-center gap-2 bg-primary/15 border border-primary/30 text-primary text-sm font-medium py-2 rounded-lg hover:bg-primary/25 transition-colors disabled:opacity-50"
+                    className="w-full flex items-center justify-center gap-2 bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] border border-primary/30 text-primary text-sm font-medium py-2 rounded-lg hover:bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] transition-colors disabled:opacity-50"
                   >
                     {loadingBookId === book.id ? (
                       <><Loader2 className="w-4 h-4 animate-spin" /> Loading...</>
@@ -919,7 +919,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
                 onChange={(e) => setOlSearch(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && olSearch.trim()) searchOL(olSearch); }}
                 placeholder="Search 20M+ books (e.g. Marcus Aurelius, Virginia Woolf, James Baldwin)..."
-                className="w-full bg-input border border-border rounded-lg pl-9 pr-3.5 py-2 text-sm outline-none focus:border-primary transition-colors"
+                className="w-full bg-card border border-border rounded-lg pl-9 pr-3.5 py-2 text-sm outline-none focus:border-primary transition-colors"
               />
             </div>
             <button
@@ -934,7 +934,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
 
           {olLoading ? (
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {[1,2,3,4,5,6].map((i) => <div key={i} className="bg-card border border-border rounded-2xl p-5 animate-pulse h-52" />)}
+              {[1,2,3,4,5,6].map((i) => <div key={i} className="bg-card border border-border rounded-[10px] p-5 animate-pulse h-52" />)}
             </div>
           ) : olBooks.length === 0 ? (
             <div className="text-center py-16 text-muted-foreground">
@@ -944,7 +944,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
           ) : (
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
               {olBooks.map((book) => (
-                <div key={book.key} className="bg-card border border-border rounded-2xl p-5 flex flex-col hover:border-primary/40 transition-all">
+                <div key={book.key} className="bg-card border border-border rounded-[10px] p-5 flex flex-col hover:border-primary/40 transition-all">
                   <div className="flex gap-3 mb-3">
                     {book.coverUrl ? (
                       <img
@@ -959,11 +959,11 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
                     )}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1.5 mb-1.5 flex-wrap">
-                        <span className="text-xs bg-blue-500/15 text-blue-400 border border-blue-500/20 px-2 py-0.5 rounded-full">
+                        <span className="text-xs bg-card text-[var(--sky-ink)] border border-border px-2 py-0.5 rounded-full">
                           Open Library
                         </span>
                         {book.hasFullText && (
-                          <span className="text-xs bg-green-500/15 text-green-400 border border-green-500/20 px-2 py-0.5 rounded-full">
+                          <span className="text-xs bg-card text-[var(--sage-ink)] border border-border px-2 py-0.5 rounded-full">
                             Full Text
                           </span>
                         )}
@@ -988,7 +988,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
                     disabled={olLoadingId === book.key}
                     className={`w-full flex items-center justify-center gap-2 text-sm font-medium py-2 rounded-lg transition-colors disabled:opacity-50 mt-auto ${
                       book.hasFullText
-                        ? "bg-primary/15 border border-primary/30 text-primary hover:bg-primary/25"
+                        ? "bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] border border-primary/30 text-primary hover:bg-[color-mix(in_oklab,var(--sage)_28%,transparent)]"
                         : "bg-muted border border-border text-muted-foreground hover:text-foreground hover:border-border"
                     }`}
                   >
@@ -1021,16 +1021,16 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
               <p className="text-sm mb-5">Add your Readwise access token in Profile Settings to sync your library here.</p>
               <a
                 href="/profile"
-                className="inline-flex items-center gap-2 bg-orange-500/15 border border-orange-500/30 text-orange-400 px-5 py-2.5 rounded-xl text-sm font-medium hover:bg-orange-500/25 transition-colors"
+                className="inline-flex items-center gap-2 bg-card border border-border text-[var(--rose-ink)] px-5 py-2.5 rounded-xl text-sm font-medium hover:bg-card transition-colors"
               >
                 <BookMarked className="w-4 h-4" /> Go to Settings
               </a>
             </div>
           ) : (
             /* Connected header */
-            <div className="flex items-center justify-between bg-card border border-border rounded-2xl px-5 py-3 mb-6">
+            <div className="flex items-center justify-between bg-card border border-border rounded-[10px] px-5 py-3 mb-6">
               <div className="flex items-center gap-3">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                <CheckCircle2 className="w-4 h-4 text-[var(--sage-ink)]" />
                 <span className="text-sm font-medium">Readwise connected</span>
                 <span className="text-xs text-muted-foreground">· {rwDocs.length} items loaded</span>
               </div>
@@ -1044,7 +1044,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
                     setRwDocs([]);
                     fetchReadwise(loc);
                   }}
-                  className="bg-input border border-border rounded-lg px-3 py-1.5 text-xs outline-none focus:border-primary"
+                  className="bg-card border border-border rounded-lg px-3 py-1.5 text-xs outline-none focus:border-primary"
                 >
                   <option value="later">Queue (Later)</option>
                   <option value="new">New / Inbox</option>
@@ -1076,7 +1076,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
           {/* Loading */}
           {rwLoading && (
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {[1,2,3,4,5,6].map((i) => <div key={i} className="bg-card border border-border rounded-2xl p-5 animate-pulse h-44" />)}
+              {[1,2,3,4,5,6].map((i) => <div key={i} className="bg-card border border-border rounded-[10px] p-5 animate-pulse h-44" />)}
             </div>
           )}
 
@@ -1094,20 +1094,20 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
               {rwDocs.map((doc) => {
                 const categoryColor: Record<string, string> = {
-                  article: "bg-blue-500/15 text-blue-400 border-blue-500/20",
-                  pdf: "bg-red-500/15 text-red-400 border-red-500/20",
-                  epub: "bg-purple-500/15 text-purple-400 border-purple-500/20",
-                  book: "bg-amber-500/15 text-amber-400 border-amber-500/20",
-                  email: "bg-green-500/15 text-green-400 border-green-500/20",
-                  rss: "bg-orange-500/15 text-orange-400 border-orange-500/20",
-                  tweet: "bg-sky-500/15 text-sky-400 border-sky-500/20",
-                  video: "bg-rose-500/15 text-rose-400 border-rose-500/20",
+                  article: "bg-card text-[var(--sky-ink)] border-border",
+                  pdf: "bg-card text-[var(--rose-ink)] border-border",
+                  epub: "bg-card text-[var(--lilac-ink)] border-border",
+                  book: "bg-card text-[var(--sand-ink)] border-border",
+                  email: "bg-card text-[var(--sage-ink)] border-border",
+                  rss: "bg-card text-[var(--rose-ink)] border-border",
+                  tweet: "bg-card text-[var(--sky-ink)] border-border",
+                  video: "bg-card text-[var(--rose-ink)] border-border",
                 };
                 const catStyle = categoryColor[doc.category] ?? "bg-muted text-muted-foreground border-border";
                 const progressPct = Math.round(doc.reading_progress * 100);
 
                 return (
-                  <div key={doc.id} className="bg-card border border-border rounded-2xl p-5 flex flex-col hover:border-primary/40 transition-all">
+                  <div key={doc.id} className="bg-card border border-border rounded-[10px] p-5 flex flex-col hover:border-primary/40 transition-all">
                     {/* Cover image */}
                     {doc.image_url && (
                       <div
@@ -1150,7 +1150,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
                       {doc.url && (
                         <button
                           onClick={() => openReadwiseDoc(doc)}
-                          className="flex-1 flex items-center justify-center gap-1.5 bg-primary/15 border border-primary/30 text-primary text-xs font-medium py-2 rounded-lg hover:bg-primary/25 transition-colors"
+                          className="flex-1 flex items-center justify-center gap-1.5 bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] border border-primary/30 text-primary text-xs font-medium py-2 rounded-lg hover:bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] transition-colors"
                         >
                           <BookOpen className="w-3.5 h-3.5" /> Read in ReadForge
                         </button>
@@ -1189,7 +1189,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
               <p className="text-sm mb-5">Add your Goodreads User ID in Profile Settings to sync your shelves here.</p>
               <a
                 href="/profile"
-                className="inline-flex items-center gap-2 bg-amber-500/15 border border-amber-500/30 text-amber-400 px-5 py-2.5 rounded-xl text-sm font-medium hover:bg-amber-500/25 transition-colors"
+                className="inline-flex items-center gap-2 bg-card border border-border text-[var(--sand-ink)] px-5 py-2.5 rounded-xl text-sm font-medium hover:bg-card transition-colors"
               >
                 <Star className="w-4 h-4" /> Go to Settings
               </a>
@@ -1199,7 +1199,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
               {/* Shelf filter + refresh */}
               <div className="flex items-center justify-between mb-5">
                 <div className="flex items-center gap-2">
-                  <Star className="w-4 h-4 text-amber-400" />
+                  <Star className="w-4 h-4 text-[var(--sand-ink)]" />
                   <span className="text-sm font-medium">Goodreads · User {initialGoodreadsUserId}</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1211,7 +1211,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
                       setGoodreadsBooks([]);
                       fetchGoodreads(shelf);
                     }}
-                    className="bg-input border border-border rounded-lg px-3 py-1.5 text-xs outline-none focus:border-primary"
+                    className="bg-card border border-border rounded-lg px-3 py-1.5 text-xs outline-none focus:border-primary"
                   >
                     <option value="currently-reading">Currently Reading</option>
                     <option value="to-read">Want to Read</option>
@@ -1231,7 +1231,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
 
               {goodreadsLoading ? (
                 <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {[1,2,3].map((i) => <div key={i} className="bg-card border border-border rounded-2xl p-5 animate-pulse h-44" />)}
+                  {[1,2,3].map((i) => <div key={i} className="bg-card border border-border rounded-[10px] p-5 animate-pulse h-44" />)}
                 </div>
               ) : goodreadsBooks.length === 0 ? (
                 <div className="text-center py-12 text-muted-foreground">
@@ -1246,18 +1246,18 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, initia
                       href={book.link}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="bg-card border border-border rounded-2xl p-5 hover:border-primary/40 transition-all group flex gap-4"
+                      className="bg-card border border-border rounded-[10px] p-5 hover:border-primary/40 transition-all group flex gap-4"
                     >
                       {book.cover && (
                         <img src={book.cover} alt={book.title} className="w-16 h-24 object-cover rounded-lg shrink-0" />
                       )}
                       <div className="flex flex-col flex-1 min-w-0">
                         <div className="flex items-center gap-1.5 mb-1.5">
-                          <span className="text-xs bg-amber-500/15 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded-full shrink-0">
+                          <span className="text-xs bg-card text-[var(--sand-ink)] border border-border px-2 py-0.5 rounded-full shrink-0">
                             Goodreads
                           </span>
                           {book.rating && (
-                            <span className="text-xs text-yellow-400">{"★".repeat(Number(book.rating))}</span>
+                            <span className="text-xs text-[var(--sand-ink)]">{"★".repeat(Number(book.rating))}</span>
                           )}
                         </div>
                         <h3 className="font-semibold text-sm leading-snug mb-1 line-clamp-2 group-hover:text-primary transition-colors">
@@ -1299,7 +1299,7 @@ function ArticleGrid({
   if (loading) return (
     <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
       {Array.from({ length: 9 }).map((_, i) => (
-        <div key={i} className="bg-card border border-border rounded-2xl p-5 animate-pulse">
+        <div key={i} className="bg-card border border-border rounded-[10px] p-5 animate-pulse">
           <div className="h-4 bg-muted rounded mb-3 w-3/4" />
           <div className="h-3 bg-muted rounded mb-2 w-1/2" />
           <div className="h-16 bg-muted rounded mb-4" />
@@ -1342,11 +1342,11 @@ function ArticleCard({
   const readTime = estimateReadTime(article.word_count);
 
   return (
-    <div className="bg-card border border-border rounded-2xl p-5 hover:border-primary/40 transition-all group flex flex-col relative">
+    <div className="bg-card border border-border rounded-[10px] p-5 hover:border-primary/40 transition-all group flex flex-col relative">
       {/* Bookmark button */}
       <button
         onClick={(e) => { e.preventDefault(); e.stopPropagation(); onBookmark(article); }}
-        className="absolute top-3 right-3 p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors z-10"
+        className="absolute top-3 right-3 p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] transition-colors z-10"
       >
         {isBookmarked
           ? <BookmarkCheck className="w-4 h-4 text-primary" />
@@ -1359,9 +1359,17 @@ function ArticleCard({
         className="flex flex-col flex-1"
       >
         {article.image_url && (
-          <div
-            className="w-full h-28 rounded-xl bg-muted mb-4 bg-cover bg-center"
-            style={{ backgroundImage: `url(${article.image_url})` }}
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={article.image_url}
+            alt=""
+            loading="lazy"
+            className="w-full h-28 rounded-[10px] object-cover mb-4 bg-muted"
+            onError={(e) => {
+              // Feeds link to images that 404 or block hotlinking; a broken one
+              // otherwise leaves an empty slab sitting in the card.
+              e.currentTarget.style.display = "none";
+            }}
           />
         )}
         <div className="flex items-start gap-2 mb-2 pr-7">
@@ -1372,10 +1380,10 @@ function ArticleCard({
             {article.source}
           </span>
         </div>
-        <h3 className="font-semibold text-sm leading-snug mb-2 line-clamp-2 group-hover:text-primary transition-colors flex-1 pr-4">
+        <h3 className="font-semibold text-sm leading-snug mb-2 line-clamp-2 group-hover:text-primary transition-colors pr-4">
           {article.title}
         </h3>
-        <p className="text-xs text-muted-foreground line-clamp-2 mb-3">
+        <p className="text-xs text-muted-foreground line-clamp-2 mb-3 flex-1">
           {article.excerpt}
         </p>
         <div className="flex items-center gap-3 text-xs text-muted-foreground mt-auto">

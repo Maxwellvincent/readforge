@@ -4,7 +4,8 @@ export const dynamic = "force-dynamic";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { BookOpen, Timer, CheckCircle, ArrowRight, Loader2, Brain } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
+import { getFirebaseAuth } from "@/lib/firebase/client";
+import { addWpmTest, updateProfile } from "@/lib/db/client";
 import { countWords } from "@/lib/utils";
 
 const PASSAGE = {
@@ -90,7 +91,6 @@ type Phase = "intro" | "reading" | "questions" | "results";
 
 export default function OnboardingPage() {
   const router = useRouter();
-  const supabase = createClient();
   const [phase, setPhase] = useState<Phase>("intro");
   const [startTime, setStartTime] = useState<number>(0);
   const [elapsed, setElapsed] = useState(0);
@@ -131,19 +131,18 @@ export default function OnboardingPage() {
     const level = wpmToLevel(wpm);
 
     setSaving(true);
-    const { data: { user } } = await supabase.auth.getUser();
+    const user = getFirebaseAuth().currentUser;
     if (user) {
-      await supabase.from("profiles").update({
-        baseline_wpm: wpm,
-        current_wpm: wpm,
-        reading_level: level,
-        onboarding_complete: true,
-      }).eq("id", user.id);
+      await updateProfile(user.uid, {
+        baselineWpm: wpm,
+        currentWpm: wpm,
+        readingLevel: level,
+        onboardingComplete: true,
+      });
 
-      await supabase.from("wpm_tests").insert({
-        user_id: user.id,
+      await addWpmTest(user.uid, {
         wpm,
-        comprehension_score: comprehension,
+        comprehensionScore: comprehension,
         mode: "normal",
       });
     }
@@ -171,7 +170,7 @@ export default function OnboardingPage() {
         {/* INTRO */}
         {phase === "intro" && (
           <div className="text-center space-y-6">
-            <div className="w-20 h-20 bg-primary/20 rounded-full flex items-center justify-center mx-auto">
+            <div className="w-20 h-20 bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] rounded-full flex items-center justify-center mx-auto">
               <Brain className="w-10 h-10 text-primary" />
             </div>
             <div>
@@ -240,11 +239,11 @@ export default function OnboardingPage() {
                     let cls = "w-full text-left px-4 py-3 rounded-lg border text-sm transition-colors ";
                     if (!submitted) {
                       cls += selected
-                        ? "border-primary bg-primary/10 text-foreground"
+                        ? "border-primary bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] text-foreground"
                         : "border-border bg-card hover:border-primary/50";
                     } else {
-                      if (isCorrect) cls += "border-green-500 bg-green-500/10 text-green-400";
-                      else if (selected) cls += "border-red-500 bg-red-500/10 text-red-400";
+                      if (isCorrect) cls += "border-border bg-card text-[var(--sage-ink)]";
+                      else if (selected) cls += "border-border bg-card text-[var(--rose-ink)]";
                       else cls += "border-border bg-card text-muted-foreground";
                     }
                     return (
@@ -285,8 +284,8 @@ export default function OnboardingPage() {
         {/* RESULTS */}
         {phase === "results" && (
           <div className="text-center space-y-8">
-            <div className="w-20 h-20 bg-green-500/20 rounded-full flex items-center justify-center mx-auto">
-              <CheckCircle className="w-10 h-10 text-green-500" />
+            <div className="w-20 h-20 bg-card rounded-full flex items-center justify-center mx-auto">
+              <CheckCircle className="w-10 h-10 text-[var(--sage-ink)]" />
             </div>
             <div>
               <h2 className="text-2xl font-bold mb-2">Baseline Set</h2>

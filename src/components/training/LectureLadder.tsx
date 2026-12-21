@@ -1,0 +1,393 @@
+"use client";
+
+import { useRef, useState } from "react";
+import Link from "next/link";
+import { GraduationCap, Eye, Lightbulb, Upload, CheckCircle2 } from "lucide-react";
+import type { AnswerGrade, Ladder, LectureSection, RecallGrade } from "@/lib/training/ai";
+import { SKILLS, wordCount, wpm, type Domain, type ErrorTag } from "@/lib/training/skills";
+import { cn } from "@/lib/utils";
+import {
+  api,
+  DomainToggle,
+  ErrorBox,
+  ErrorTagList,
+  fmt,
+  GhostButton,
+  PageHeader,
+  Panel,
+  PrimaryButton,
+  ScorePill,
+  TextArea,
+  useStopwatch,
+  useTrainingProfile,
+} from "./shared";
+
+type Phase = "setup" | "sections" | "read" | "ladder" | "done";
+
+interface StepResult {
+  skill: string;
+  score: number;
+  hints: number;
+  feedback: string;
+  expected: string;
+  tags: ErrorTag[];
+}
+
+export function LectureLadder() {
+  const profile = useTrainingProfile();
+  const [phase, setPhase] = useState<Phase>("setup");
+  const [domain, setDomain] = useState<Domain>("medical");
+  const [pasted, setPasted] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [lectureTitle, setLectureTitle] = useState("");
+  const [sections, setSections] = useState<LectureSection[]>([]);
+  const [doneSections, setDoneSections] = useState<Set<number>>(new Set());
+  const [current, setCurrent] = useState(0);
+  const [ladder, setLadder] = useState<Ladder | null>(null);
+  const ladderPromise = useRef<Promise<Ladder> | null>(null);
+  const [step, setStep] = useState(0);
+  const [answer, setAnswer] = useState("");
+  const [hintsShown, setHintsShown] = useState(0);
+  const [peeks, setPeeks] = useState(0);
+  const [peeking, setPeeking] = useState(false);
+  const [grade, setGrade] = useState<StepResult | null>(null);
+  const [results, setResults] = useState<StepResult[]>([]);
+  const [readSeconds, setReadSeconds] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const session = useStopwatch(phase !== "setup" && phase !== "sections");
+  const reading = useStopwatch(phase === "read");
+
+  const section = sections[current];
+  const item = ladder?.items[step];
+  const isReconstruction = item?.skill === "reconstruction";
+  const hintCap = item ? profile?.hints[item.skill] ?? 2 : 0;
+
+  async function upload() {
+    setLoading(true);
+    setError(null);
+    try {
+      const form = new FormData();
+      if (pasted.trim()) form.set("text", pasted);
+      else if (file) form.set("file", file);
+      const res = await fetch("/api/training/lecture", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Upload failed");
+      setSections(data.sections);
+      if (!lectureTitle) setLectureTitle(file?.name.replace(/\.[^.]+$/, "") ?? "Lecture");
+      setPhase("sections");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function openSection(i: number) {
+    setCurrent(i);
+    setLadder(null);
+    setStep(0);
+    setResults([]);
+    setPeeks(0);
+    setGrade(null);
+    setAnswer("");
+    setHintsShown(0);
+    reading.reset();
+    // Build questions while the student reads.
+    ladderPromise.current = api<Ladder>("/api/training/ai", { action: "buildLadder", section: sections[i] });
+    ladderPromise.current.then(setLadder).catch((e) => setError(e.message));
+    setPhase("read");
+  }
+
+  async function doneReading() {
+    setReadSeconds(reading.seconds);
+    setPhase("ladder");
+    if (!ladder && ladderPromise.current) {
+      setLoading(true);
+      try {
+        setLadder(await ladderPromise.current);
+      } finally {
+        setLoading(false);
+      }
+    }
+  }
+
+  async function submit() {
+    if (!item || !ladder || !section) return;
+    setLoading(true);
+    setError(null);
+    try {
+      let result: StepResult;
+      if (isReconstruction) {
+        const g = await api<RecallGrade>("/api/training/ai", {
+          action: "gradeRecall",
+          kind: "reconstruction",
+          sourceText: section.text,
+          ideaUnits: ladder.ideaUnits,
+          answer,
+        });
+        result = { skill: item.skill, score: g.score, hints: 0, feedback: g.feedback, expected: item.expected, tags: g.errorTags };
+      } else {
+        const g = await api<AnswerGrade>("/api/training/ai", {
+          action: "gradeAnswer",
+          skill: item.skill,
+          question: item.question,
+          expected: item.expected,
+          answer,
+          context: section.text,
+        });
+        // Each hint used costs 15 points so cued and independent scores stay honest.
+        const score = Math.max(0, g.score - hintsShown * 15);
+        result = { skill: item.skill, score, hints: hintsShown, feedback: g.feedback, expected: item.expected, tags: g.errorTags };
+      }
+      setGrade(result);
+      setResults((r) => [...r, result]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Grading failed");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function next() {
+    if (!ladder || !section) return;
+    if (step + 1 < ladder.items.length) {
+      setStep(step + 1);
+      setAnswer("");
+      setHintsShown(0);
+      setGrade(null);
+      setPeeking(false);
+      return;
+    }
+    // Section finished: save.
+    setLoading(true);
+    try {
+      const words = wordCount(section.text);
+      await api("/api/training/save", {
+        mode: "lecture",
+        domain,
+        title: `${lectureTitle}: ${section.title}`,
+        data: { section, ladder, results, peeks },
+        attempts: results.map((r, i) => ({
+          skill: r.skill,
+          score: r.score,
+          hints_used: r.hints,
+          error_tags: r.tags,
+          // first step carries the timed read
+          ...(i === 0 ? { seconds: readSeconds, words, rereads: peeks } : {}),
+        })),
+        recallItems: [
+          {
+            title: section.title,
+            prompt: `Explain "${section.title}" from memory: what it says and how the pieces connect.`,
+            source_text: section.text,
+            idea_units: ladder.ideaUnits,
+          },
+        ],
+      });
+      setDoneSections((s) => new Set(s).add(current));
+      setPhase("done");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="p-8 max-w-3xl mx-auto">
+      <PageHeader
+        title="Lecture Ladder"
+        subtitle="Cold-read an unfamiliar lecture, then climb 7 levels: plain words → terms → links → why → predict → apply → rebuild it closed-book."
+        icon={<GraduationCap className="w-6 h-6 text-sky-400" />}
+      />
+
+      {phase !== "setup" && (
+        <div className="flex justify-end -mt-4 mb-3 text-sm text-muted-foreground font-mono">
+          Session {fmt(session.seconds)} {session.seconds >= 15 * 60 && "· 15 min reached, finish this section and switch to vignettes"}
+        </div>
+      )}
+
+      {phase === "setup" && (
+        <Panel className="space-y-5">
+          <div>
+            <p className="text-sm font-medium mb-2">Lecture title</p>
+            <input
+              value={lectureTitle}
+              onChange={(e) => setLectureTitle(e.target.value)}
+              placeholder="e.g. Renal tubular physiology"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <p className="text-sm font-medium mb-2">Upload a lecture PDF</p>
+            <label className="flex items-center gap-3 border border-dashed border-border rounded-xl px-4 py-4 cursor-pointer hover:bg-accent">
+              <Upload className="w-4 h-4" />
+              <span className="text-sm">{file ? file.name : "Choose a PDF or .txt file"}</span>
+              <input type="file" accept=".pdf,.txt,.md" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            </label>
+          </div>
+          <div>
+            <p className="text-sm font-medium mb-2">…or paste the text</p>
+            <TextArea rows={6} value={pasted} onChange={(e) => setPasted(e.target.value)} placeholder="Paste lecture text" />
+          </div>
+          <DomainToggle value={domain} onChange={setDomain} />
+          <p className="text-xs text-muted-foreground">
+            Pick a lecture you haven&apos;t studied yet. The AI won&apos;t simplify the text for you; you do the translating.
+          </p>
+          <ErrorBox message={error} />
+          <PrimaryButton loading={loading} disabled={!file && pasted.trim().length < 200} onClick={upload}>
+            Split into sections
+          </PrimaryButton>
+        </Panel>
+      )}
+
+      {(phase === "sections" || phase === "done") && (
+        <div className="space-y-3">
+          {phase === "done" && (
+            <Panel className="border-emerald-500/30">
+              <p className="font-semibold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400" /> Section saved
+              </p>
+              <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {results.map((r) => (
+                  <div key={r.skill} className="flex items-center justify-between bg-muted/40 rounded-lg px-3 py-2 text-sm">
+                    <span>{SKILLS[r.skill as keyof typeof SKILLS]?.label}</span>
+                    <ScorePill score={r.score} />
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground mt-3">
+                Read at {wpm(wordCount(section?.text ?? ""), readSeconds)} wpm · peeked {peeks}× · queued for 24h recall.
+              </p>
+            </Panel>
+          )}
+          <p className="text-sm text-muted-foreground">Quality over coverage. You don&apos;t need to finish the lecture.</p>
+          {sections.map((s, i) => (
+            <button
+              key={i}
+              onClick={() => openSection(i)}
+              className={cn(
+                "w-full text-left bg-card border border-border rounded-2xl p-4 hover:border-sky-500/40 transition-colors",
+                doneSections.has(i) && "opacity-60"
+              )}
+            >
+              <p className="font-medium flex items-center gap-2">
+                {doneSections.has(i) && <CheckCircle2 className="w-4 h-4 text-emerald-400" />}
+                {i + 1}. {s.title}
+              </p>
+              <p className="text-xs text-muted-foreground">{wordCount(s.text)} words</p>
+            </button>
+          ))}
+          <Link href="/train" className="inline-block text-sm text-muted-foreground hover:text-foreground mt-2">
+            End session
+          </Link>
+        </div>
+      )}
+
+      {phase === "read" && section && (
+        <Panel>
+          <div className="flex items-center justify-between mb-4">
+            <p className="font-semibold">{section.title}</p>
+            <span className="font-mono text-sm">{fmt(reading.seconds)}</span>
+          </div>
+          <p className="leading-8 text-[17px] whitespace-pre-line">{section.text}</p>
+          <PrimaryButton className="mt-6" onClick={doneReading}>
+            Done reading
+          </PrimaryButton>
+        </Panel>
+      )}
+
+      {phase === "ladder" && section && (
+        <div className="space-y-4">
+          {/* Ladder progress */}
+          <div className="flex gap-1.5">
+            {(ladder?.items ?? []).map((it, i) => (
+              <div
+                key={i}
+                title={SKILLS[it.skill]?.label}
+                className={cn("h-1.5 flex-1 rounded-full", i < step ? "bg-sky-400" : i === step ? "bg-sky-400/50" : "bg-muted")}
+              />
+            ))}
+          </div>
+
+          {!item ? (
+            <Panel>
+              <p className="text-sm text-muted-foreground">{error ?? "Building your ladder…"}</p>
+            </Panel>
+          ) : (
+            <Panel className="space-y-4">
+              <div>
+                <p className="text-xs uppercase tracking-wider text-sky-400">
+                  Level {step + 1} · {SKILLS[item.skill]?.label}
+                </p>
+                <p className="font-medium mt-1">{item.question}</p>
+              </div>
+
+              {!isReconstruction && (
+                <div>
+                  <GhostButton
+                    onClick={() => {
+                      if (!peeking) setPeeks((p) => p + 1);
+                      setPeeking(!peeking);
+                    }}
+                  >
+                    <Eye className="w-4 h-4" /> {peeking ? "Hide text" : "Look back at text"}
+                  </GhostButton>
+                  {peeking && (
+                    <p className="mt-3 text-sm leading-7 whitespace-pre-line bg-muted/30 rounded-xl p-4">{section.text}</p>
+                  )}
+                </div>
+              )}
+              {isReconstruction && (
+                <p className="text-sm text-muted-foreground">Text locked. Explain the whole section from memory, including how the pieces connect.</p>
+              )}
+
+              <TextArea rows={isReconstruction ? 8 : 4} value={answer} onChange={(e) => setAnswer(e.target.value)} disabled={!!grade} />
+
+              {!grade && !isReconstruction && (
+                <div className="space-y-2">
+                  {item.hints.slice(0, hintsShown).map((h, i) => (
+                    <p key={i} className="text-sm bg-yellow-500/10 border border-yellow-500/20 rounded-xl px-3 py-2">
+                      <Lightbulb className="w-3.5 h-3.5 inline mr-1 text-yellow-400" /> {h}
+                    </p>
+                  ))}
+                  {hintCap > hintsShown ? (
+                    <GhostButton onClick={() => setHintsShown((n) => n + 1)}>
+                      <Lightbulb className="w-4 h-4" /> Hint ({hintCap - hintsShown} left, costs 15 pts)
+                    </GhostButton>
+                  ) : hintCap === 0 ? (
+                    <p className="text-xs text-muted-foreground">No hints at this level. Your recent scores here are strong.</p>
+                  ) : null}
+                </div>
+              )}
+
+              <ErrorBox message={error} />
+
+              {!grade ? (
+                <PrimaryButton loading={loading} disabled={answer.trim().length < 3} onClick={submit}>
+                  Check
+                </PrimaryButton>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    <ScorePill score={grade.score} />
+                    <ErrorTagList tags={grade.tags} />
+                  </div>
+                  <p className="text-sm">{grade.feedback}</p>
+                  <details className="text-sm text-muted-foreground">
+                    <summary className="cursor-pointer">Model answer</summary>
+                    <p className="mt-2">{grade.expected}</p>
+                  </details>
+                  <PrimaryButton loading={loading} onClick={next}>
+                    {step + 1 < (ladder?.items.length ?? 0) ? "Next level" : "Finish section"}
+                  </PrimaryButton>
+                </div>
+              )}
+            </Panel>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
