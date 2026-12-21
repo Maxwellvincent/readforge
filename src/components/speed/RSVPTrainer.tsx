@@ -6,7 +6,7 @@ import {
   Zap, BookOpen, CheckCircle, TrendingUp, ArrowUp,
   Loader2, Maximize2, X, Target,
 } from "lucide-react";
-import { addWpmTest, updateProfile } from "@/lib/db/client";
+import { updateProfile } from "@/lib/db/client";
 import type { Article } from "@/types";
 import { levelLabel, levelBadgeColor } from "@/lib/utils";
 
@@ -224,6 +224,7 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
   const [wordIndex, setWordIndex] = useState(0);
   const [finished, setFinished] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
   // Focus mode (fullscreen modal)
@@ -300,9 +301,22 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
   async function saveSession() {
     if (!userId) return;
     setSaving(true);
-    await addWpmTest(userId, { wpm, mode: "rsvp", comprehensionScore });
-    setSaving(false);
-    setSaved(true);
+    setSaveError(null);
+    try {
+      const res = await fetch("/api/speed/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wpm, mode: "rsvp", comprehensionScore }),
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? `Save failed (${res.status})`);
+      setSaved(true);
+    } catch (e) {
+      setSaveError(e instanceof Error && e.name !== "TimeoutError" ? e.message : "Couldn't save. Check your connection.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   function reset() {
@@ -680,7 +694,11 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
                 <div>
                   <h3 className="text-xl font-bold">Session Complete — {wpm} WPM</h3>
                   <p className="text-xs text-muted-foreground">
-                    {saved ? "Logged to your profile ✓" : saving ? "Saving..." : ""}
+                    {saved ? "Logged to your profile ✓" : saving ? "Saving..." : saveError ? (
+                      <button onClick={saveSession} className="underline text-[var(--sand-ink)]">
+                        {saveError} Retry
+                      </button>
+                    ) : ""}
                   </p>
                 </div>
               </div>
