@@ -34,3 +34,20 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Comprehension Training (`/train`)
+
+Daily 60-minute skill training, scored separately from medical knowledge.
+
+| Route | What it trains |
+| --- | --- |
+| `/train` | Today's plan and the 4-week pilot focus |
+| `/train/diagnostic` | Scouter: one non-medical passage, then free recall → cued recall → multiple choice. The gaps show whether the leak is comprehension, retrieval or organisation. Catches causal chain errors. |
+| `/train/lecture` | Lecture Ladder: upload a lecture PDF, cold-read a section, then climb 7 levels (literal → word meaning → relationships → mechanism → inference → transfer → closed-book reconstruction). Hints fade as each skill improves. |
+| `/train/vignette` | Vignette Speed: question first, tag the lines that matter, compress to one sentence, answer, against the clock. Tracks endurance across the block. |
+| `/train/recall` | 24h Recall: sections and passages come back a day later to rebuild from memory. |
+| `/train/power` | Power Level dashboard computed only from scored attempts (`skill_attempts`). |
+
+Setup: run `supabase/migrations/002_training.sql` on the Supabase project. It uses the same `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` as the rest of the app.
+
+Error tags: K knowledge, C concept, M mechanism (right pieces, wrong chain), R reading.
