@@ -1,0 +1,60 @@
+import { generateQuestions } from "@/lib/levels/ai";
+import { difficultyFor, LEVEL_SKILLS, SKILL_BY_ID, type AreaId, type LevelSkillId } from "@/lib/levels/skills";
+import { getHistory, getState, getStates, recordAnswer, recordPlacement } from "@/lib/levels/store";
+import { requireUser, serverError, unauthorized } from "@/lib/training/server";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 120;
+
+// Your scores, rank inputs and growth history.
+export async function GET() {
+  const { user } = await requireUser();
+  if (!user) return unauthorized();
+  try {
+    const [states, history] = await Promise.all([getStates(user.uid), getHistory(user.uid)]);
+    return Response.json({ states, history });
+  } catch (err) {
+    return serverError(err, "Level Up error");
+  }
+}
+
+// { action: "questions", skill }            → next batch at your current difficulty
+// { action: "answer", skill, correct, stem } → updated score
+// { action: "placement", area }             → 1 easier + 1 harder question per skill in the area
+// { action: "placed", results }             → starting scores from placement
+export async function POST(request: Request) {
+  const { user } = await requireUser();
+  if (!user) return unauthorized();
+  try {
+    const body = await request.json();
+    const skill = body.skill as LevelSkillId;
+    if (body.action === "questions") {
+      if (!SKILL_BY_ID[skill]) return Response.json({ error: "Unknown skill" }, { status: 400 });
+      const state = await getState(user.uid, skill);
+      const difficulty = difficultyFor(state.score);
+      return Response.json({ difficulty, questions: await generateQuestions(skill, difficulty, 5, state.recent) });
+    }
+    if (body.action === "answer") {
+      if (!SKILL_BY_ID[skill]) return Response.json({ error: "Unknown skill" }, { status: 400 });
+      return Response.json(await recordAnswer(user.uid, skill, !!body.correct, String(body.stem ?? "")));
+    }
+    if (body.action === "placement") {
+      const skills = LEVEL_SKILLS.filter((s) => s.area === (body.area as AreaId));
+      const sets = await Promise.all(
+        skills.map(async (s) => {
+          const [easy, hard] = await Promise.all([generateQuestions(s.id, 2, 1), generateQuestions(s.id, 4, 1)]);
+          return { skill: s.id, easy: easy[0] ?? null, hard: hard[0] ?? null };
+        })
+      );
+      return Response.json({ sets: sets.filter((s) => s.easy && s.hard) });
+    }
+    if (body.action === "placed") {
+      const results = (Array.isArray(body.results) ? body.results : []).filter((r: { skill: string }) => SKILL_BY_ID[r.skill as LevelSkillId]);
+      await recordPlacement(user.uid, results);
+      return Response.json({ ok: true });
+    }
+    return Response.json({ error: "Unknown action" }, { status: 400 });
+  } catch (err) {
+    return serverError(err, "Level Up error");
+  }
+}

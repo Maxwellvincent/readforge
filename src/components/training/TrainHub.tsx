@@ -122,6 +122,17 @@ export function TrainHub() {
       </div>
 
       <Link
+        href="/train/levels"
+        className="flex items-center justify-between bg-emerald-500/10 border border-emerald-500/20 rounded-2xl px-6 py-4 hover:opacity-90 mb-3"
+      >
+        <div>
+          <p className="font-semibold">Level Up</p>
+          <p className="text-sm text-muted-foreground">0 to 100 per skill. Questions get harder as you climb; misses cost points. Test out with a placement.</p>
+        </div>
+        <ArrowRight className="w-5 h-5 text-emerald-500" />
+      </Link>
+
+      <Link
         href="/train/words"
         className="flex items-center justify-between bg-violet-500/10 border border-violet-500/20 rounded-2xl px-6 py-4 hover:opacity-90 mb-3"
       >
