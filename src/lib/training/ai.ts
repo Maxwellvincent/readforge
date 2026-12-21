@@ -1,9 +1,7 @@
-import Anthropic from "@anthropic-ai/sdk";
-import type { IdeaUnit } from "./passages";
+import { hasLLM, llm, MODEL, textOf } from "@/lib/ai/client";
+import type { DiagnosticPassage, IdeaUnit } from "./passages";
 import type { ErrorTag, SkillId } from "./skills";
 
-const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-const MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-4-6";
 
 const COACH = `You are a reading-comprehension coach for a medical student.
 You measure reading skills, not medical knowledge. Be accurate and strict but kind.
@@ -12,15 +10,14 @@ Error tags: K = knowledge gap, C = concept mixed up, M = mechanism / causal chai
 Always respond with valid JSON only, no markdown fences.`;
 
 async function askJSON<T>(prompt: string, maxTokens = 2048): Promise<T> {
-  const response = await client.messages.create({
+  if (!hasLLM()) throw new Error("No AI provider set: add OLLAMA_API_KEY or ANTHROPIC_API_KEY.");
+  const response = await llm.messages.create({
     model: MODEL,
     max_tokens: maxTokens,
     system: COACH,
     messages: [{ role: "user", content: prompt }],
   });
-  const raw = response.content
-    .map((b) => (b.type === "text" ? b.text : ""))
-    .join("");
+  const raw = textOf(response.content).replace(/```(?:json)?/g, "");
   const match = raw.match(/[[{][\s\S]*[\]}]/);
   if (!match) throw new Error("Model returned no JSON");
   return JSON.parse(match[0]) as T;
@@ -80,6 +77,48 @@ Return:
   );
   const score = Math.round((pts / Math.max(1, args.ideaUnits.length)) * 100);
   return { ...g, score, errorTags: dedupeTags(g.errorTags) };
+}
+
+// ── Fresh Scouter passage from a real article ──
+
+export async function buildDiagnosticPassage(args: {
+  id: string;
+  title: string;
+  text: string;
+}): Promise<Omit<DiagnosticPassage, "source">> {
+  const prompt = `Turn this article excerpt into a reading-recall diagnostic.
+
+EXCERPT:
+${args.text}
+
+Rules:
+- 6 or 7 idea units. Exactly one "main" (the point of the excerpt). Mark cause→effect units "cause", plain facts "fact". Each unit must be stated in the excerpt.
+- 1-3 causal or logical chains written like "A → B → C", only if the excerpt has them (empty array if not).
+- One open "cued" question per idea unit that points at it without giving it away.
+- 4 multiple-choice "recognition" questions with 4 choices each, one clearly correct from the excerpt, distractors plausible. At least one should test the order of a chain if a chain exists.
+
+Return:
+{
+  "ideaUnits": [{ "id": "u1", "kind": "main", "text": "..." }],
+  "chains": ["A → B → C"],
+  "cued": [{ "unitId": "u1", "question": "..." }],
+  "recognition": [{ "unitId": "u2", "question": "...", "choices": ["...", "...", "...", "..."], "answer": <0-3> }]
+}`;
+  const g = await askJSON<Pick<DiagnosticPassage, "ideaUnits" | "chains" | "cued" | "recognition">>(prompt, 3000);
+  if (!g.ideaUnits?.length || !g.cued?.length || !g.recognition?.length) {
+    throw new Error("Couldn't build questions for that article. Try again.");
+  }
+  return {
+    id: args.id,
+    title: args.title,
+    text: args.text,
+    ideaUnits: g.ideaUnits,
+    chains: g.chains ?? [],
+    cued: g.cued,
+    recognition: g.recognition.filter(
+      (q) => Array.isArray(q.choices) && q.choices.length >= 2 && q.answer >= 0 && q.answer < q.choices.length
+    ),
+  };
 }
 
 // ── Lecture chunking + 7-level ladder ──

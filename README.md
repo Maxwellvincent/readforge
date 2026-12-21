@@ -254,3 +254,14 @@ Error tags: K knowledge, C concept, M mechanism (right pieces, wrong chain), R r
   self-forgery gap described above.
 - Apple sign-in needs an Apple Developer configuration in the Firebase console
   before that button does anything.
+
+### AI provider
+
+Set **one** of these in Vercel → Settings → Environment Variables:
+
+| Provider | Variables |
+| --- | --- |
+| Ollama cloud | `OLLAMA_API_KEY`, `OLLAMA_MODEL` (a name from https://ollama.com/api/tags, no `-cloud` suffix) |
+| Anthropic | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL` / `ANTHROPIC_BASE_URL` |
+
+If both are set, Ollama is used unless `AI_PROVIDER=anthropic`. For a local Ollama server in dev, set `OLLAMA_BASE_URL=http://localhost:11434`.

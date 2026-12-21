@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Radar, CheckCircle2, XCircle, MinusCircle, AlertTriangle } from "lucide-react";
+import { Radar, Newspaper, CheckCircle2, XCircle, MinusCircle, AlertTriangle } from "lucide-react";
 import { DIAGNOSTIC_PASSAGES, type DiagnosticPassage } from "@/lib/training/passages";
 import type { RecallGrade } from "@/lib/training/ai";
 import { wordCount, wpm, confidenceToPercent } from "@/lib/training/skills";
@@ -40,6 +40,22 @@ export function ScouterDiagnostic() {
   const [error, setError] = useState<string | null>(null);
   const freeGradePromise = useRef<Promise<RecallGrade> | null>(null);
   const reading = useStopwatch(phase === "read");
+  const [fetching, setFetching] = useState(false);
+
+  async function startFresh() {
+    setFetching(true);
+    setError(null);
+    try {
+      const seen: string[] = JSON.parse(localStorage.getItem("scouter-seen") ?? "[]");
+      const p = await api<DiagnosticPassage>("/api/training/passage", { exclude: seen });
+      localStorage.setItem("scouter-seen", JSON.stringify([...seen, p.id.replace(/^article:/, "")].slice(-200)));
+      start(p);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't get a fresh passage");
+    } finally {
+      setFetching(false);
+    }
+  }
 
   function start(p: DiagnosticPassage) {
     setPassage(p);
@@ -96,7 +112,7 @@ export function ScouterDiagnostic() {
         mode: "diagnostic",
         domain: "nonmedical",
         title: `Scouter: ${passage.title}`,
-        data: { passageId: passage.id, freeAnswer, cuedAnswers, mcq, difficulty, free, cued },
+        data: { passageId: passage.id, source: passage.source ?? null, passageText: passage.text, freeAnswer, cuedAnswers, mcq, difficulty, free, cued },
         attempts: [
           { skill: "free_recall", score: free.score, rereads, seconds: readSeconds, words, error_tags: free.errorTags },
           { skill: "main_idea", score: free.mainIdea },
@@ -135,6 +151,21 @@ export function ScouterDiagnostic() {
           <p className="text-sm text-muted-foreground">
             These are non-medical on purpose, so the score measures reading, not what you already know. No notes. Read at your natural pace.
           </p>
+          <button
+            onClick={startFresh}
+            disabled={fetching}
+            className="w-full text-left bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-5 hover:border-emerald-500/60 transition-colors disabled:opacity-60"
+          >
+            <p className="font-semibold flex items-center gap-2">
+              <Newspaper className="w-4 h-4 text-emerald-400" />
+              {fetching ? "Cutting a fresh passage…" : "Fresh article passage"}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              A new ~220-word excerpt every time from your Library feeds (The Atlantic, Aeon, Nautilus, Scientific American…). Never the same passage twice.
+            </p>
+          </button>
+          <ErrorBox message={error} />
+          <p className="text-xs uppercase tracking-wider text-muted-foreground pt-2">Built-in passages</p>
           {DIAGNOSTIC_PASSAGES.map((p) => (
             <button
               key={p.id}
@@ -142,7 +173,7 @@ export function ScouterDiagnostic() {
               className="w-full text-left bg-card border border-border rounded-2xl p-5 hover:border-emerald-500/40 transition-colors"
             >
               <p className="font-semibold">{p.title}</p>
-              <p className="text-sm text-muted-foreground">{wordCount(p.text)} words · 7 idea units</p>
+              <p className="text-sm text-muted-foreground">{wordCount(p.text)} words · {p.ideaUnits.length} idea units</p>
             </button>
           ))}
         </div>
@@ -376,13 +407,22 @@ function Results(props: {
       </Panel>
 
       <Panel>
-        <p className="font-semibold text-sm mb-2">The correct pathways</p>
+        {passage.chains.length > 0 && <p className="font-semibold text-sm mb-2">The correct pathways</p>}
         <ul className="space-y-1 text-sm font-mono text-muted-foreground">
           {passage.chains.map((c) => (
             <li key={c}>{c}</li>
           ))}
         </ul>
         <p className="text-sm mt-4 text-muted-foreground">{cued.feedback}</p>
+        {passage.source && (
+          <p className="text-xs mt-3 text-muted-foreground">
+            Excerpt from{" "}
+            <a href={passage.source.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">
+              {passage.title}
+            </a>{" "}
+            · {passage.source.name}
+          </p>
+        )}
       </Panel>
 
       <div className="flex gap-3">

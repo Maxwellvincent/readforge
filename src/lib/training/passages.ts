@@ -24,6 +24,7 @@ export interface RecognitionQuestion {
 export interface DiagnosticPassage {
   id: string;
   title: string;
+  source?: { name: string; url: string }; // set for fresh article passages
   text: string;
   ideaUnits: IdeaUnit[];
   chains: string[]; // correct causal pathways, written A → B → C
