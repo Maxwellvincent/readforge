@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
-import { GraduationCap, Eye, Lightbulb, Upload, CheckCircle2 } from "lucide-react";
+import { GraduationCap, Eye, Lightbulb, Upload, CheckCircle2, Zap, Layers, AlertTriangle } from "lucide-react";
 import type { AnswerGrade, Ladder, LectureSection, RecallGrade } from "@/lib/training/ai";
 import { SKILLS, wordCount, wpm, type Domain, type ErrorTag } from "@/lib/training/skills";
 import { cn } from "@/lib/utils";
@@ -23,6 +23,12 @@ import {
 } from "./shared";
 
 type Phase = "setup" | "sections" | "read" | "ladder" | "done";
+type Mode = "quick" | "full";
+
+// Quick pass: the three rungs that carry the most for long lectures.
+// Plain-words summary, the why, then closed-book rebuild.
+const QUICK_SKILLS = ["literal", "mechanism", "reconstruction"];
+const WEAK_SCORE = 70;
 
 interface StepResult {
   skill: string;
@@ -42,6 +48,9 @@ export function LectureLadder() {
   const [lectureTitle, setLectureTitle] = useState("");
   const [sections, setSections] = useState<LectureSection[]>([]);
   const [doneSections, setDoneSections] = useState<Set<number>>(new Set());
+  const [weakSections, setWeakSections] = useState<Set<number>>(new Set());
+  const [mode, setMode] = useState<Mode>("quick");
+  const [sectionMode, setSectionMode] = useState<Mode | "deeper">("quick");
   const [current, setCurrent] = useState(0);
   const [ladder, setLadder] = useState<Ladder | null>(null);
   const ladderPromise = useRef<Promise<Ladder> | null>(null);
@@ -59,7 +68,16 @@ export function LectureLadder() {
   const reading = useStopwatch(phase === "read");
 
   const section = sections[current];
-  const item = ladder?.items[step];
+  const items = !ladder
+    ? []
+    : sectionMode === "quick"
+      ? ladder.items.filter((it) => QUICK_SKILLS.includes(it.skill))
+      : sectionMode === "deeper"
+        ? // after a quick pass: the four middle rungs, then rebuild it again
+          ladder.items.filter((it) => !["literal", "mechanism"].includes(it.skill))
+        : ladder.items;
+  const item = items[step];
+  const sectionWeak = results.some((r) => r.score < WEAK_SCORE);
   const isReconstruction = item?.skill === "reconstruction";
   const hintCap = item ? profile?.hints[item.skill] ?? 2 : 0;
 
@@ -83,9 +101,10 @@ export function LectureLadder() {
     }
   }
 
-  function openSection(i: number) {
+  function openSection(i: number, m: Mode | "deeper" = mode, reuse?: Ladder) {
     setCurrent(i);
-    setLadder(null);
+    setSectionMode(m);
+    setLadder(reuse ?? null);
     setStep(0);
     setResults([]);
     setPeeks(0);
@@ -93,6 +112,13 @@ export function LectureLadder() {
     setAnswer("");
     setHintsShown(0);
     reading.reset();
+    if (reuse) {
+      // Going deeper on a section just read: skip straight to the questions.
+      ladderPromise.current = Promise.resolve(reuse);
+      setReadSeconds(0);
+      setPhase("ladder");
+      return;
+    }
     // Build questions while the student reads.
     ladderPromise.current = api<Ladder>("/api/training/ai", { action: "buildLadder", section: sections[i] });
     ladderPromise.current.then(setLadder).catch((e) => setError(e.message));
@@ -151,7 +177,7 @@ export function LectureLadder() {
 
   async function next() {
     if (!ladder || !section) return;
-    if (step + 1 < ladder.items.length) {
+    if (step + 1 < items.length) {
       setStep(step + 1);
       setAnswer("");
       setHintsShown(0);
@@ -167,14 +193,14 @@ export function LectureLadder() {
         mode: "lecture",
         domain,
         title: `${lectureTitle}: ${section.title}`,
-        data: { section, ladder, results, peeks },
+        data: { section, ladder, results, peeks, mode: sectionMode },
         attempts: results.map((r, i) => ({
           skill: r.skill,
           score: r.score,
           hints_used: r.hints,
           error_tags: r.tags,
           // first step carries the timed read
-          ...(i === 0 ? { seconds: readSeconds, words, rereads: peeks } : {}),
+          ...(i === 0 && readSeconds > 0 ? { seconds: readSeconds, words, rereads: peeks } : {}),
         })),
         recallItems: [
           {
@@ -186,6 +212,12 @@ export function LectureLadder() {
         ],
       });
       setDoneSections((s) => new Set(s).add(current));
+      setWeakSections((s) => {
+        const n = new Set(s);
+        if (results.some((r) => r.score < WEAK_SCORE)) n.add(current);
+        else n.delete(current);
+        return n;
+      });
       setPhase("done");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed");
@@ -198,7 +230,7 @@ export function LectureLadder() {
     <div className="p-8 max-w-3xl mx-auto">
       <PageHeader
         title="Lecture Ladder"
-        subtitle="Cold-read an unfamiliar lecture, then climb 7 levels: plain words → terms → links → why → predict → apply → rebuild it closed-book."
+        subtitle="Quick pass (3 steps) for whole lectures: plain words → why → rebuild it closed-book. Full ladder (7 levels) for the sections you miss."
         icon={<GraduationCap className="w-6 h-6 text-sky-400" />}
       />
 
@@ -260,20 +292,56 @@ export function LectureLadder() {
               <p className="text-xs text-muted-foreground mt-3">
                 Read at {wpm(wordCount(section?.text ?? ""), readSeconds)} wpm · peeked {peeks}× · queued for 24h recall.
               </p>
+              {sectionMode === "quick" && sectionWeak && ladder && (
+                <div className="mt-4 flex flex-wrap items-center gap-3">
+                  <p className="text-sm text-amber-500 flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4" /> Something didn&apos;t land here. Worth the full ladder.
+                  </p>
+                  <GhostButton onClick={() => openSection(current, "deeper", ladder)}>
+                    <Layers className="w-4 h-4" /> Go deeper (4 more levels + rebuild)
+                  </GhostButton>
+                </div>
+              )}
             </Panel>
           )}
-          <p className="text-sm text-muted-foreground">Quality over coverage. You don&apos;t need to finish the lecture.</p>
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex rounded-xl border border-border p-1 text-sm">
+              {(["quick", "full"] as Mode[]).map((m) => (
+                <button
+                  key={m}
+                  onClick={() => setMode(m)}
+                  className={cn("px-3 py-1.5 rounded-lg flex items-center gap-1.5", mode === m ? "bg-sky-500/15 text-sky-500" : "text-muted-foreground")}
+                >
+                  {m === "quick" ? <Zap className="w-3.5 h-3.5" /> : <Layers className="w-3.5 h-3.5" />}
+                  {m === "quick" ? "Quick pass · 3 steps" : "Full ladder · 7 levels"}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {mode === "quick"
+                ? `About ${Math.max(1, Math.round(sections.length * 3))} min for all ${sections.length} sections.`
+                : "Deep work. Pick one or two sections, not all of them."}
+            </p>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Quick pass the whole lecture, then go deeper only where it says something didn&apos;t land.
+          </p>
           {sections.map((s, i) => (
             <button
               key={i}
               onClick={() => openSection(i)}
               className={cn(
                 "w-full text-left bg-card border border-border rounded-2xl p-4 hover:border-sky-500/40 transition-colors",
-                doneSections.has(i) && "opacity-60"
+                doneSections.has(i) && !weakSections.has(i) && "opacity-60"
               )}
             >
               <p className="font-medium flex items-center gap-2">
-                {doneSections.has(i) && <CheckCircle2 className="w-4 h-4 text-emerald-400" />}
+                {doneSections.has(i) &&
+                  (weakSections.has(i) ? (
+                    <AlertTriangle className="w-4 h-4 text-amber-500" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  ))}
                 {i + 1}. {s.title}
               </p>
               <p className="text-xs text-muted-foreground">{wordCount(s.text)} words</p>
@@ -302,7 +370,7 @@ export function LectureLadder() {
         <div className="space-y-4">
           {/* Ladder progress */}
           <div className="flex gap-1.5">
-            {(ladder?.items ?? []).map((it, i) => (
+            {items.map((it, i) => (
               <div
                 key={i}
                 title={SKILLS[it.skill]?.label}
@@ -319,7 +387,7 @@ export function LectureLadder() {
             <Panel className="space-y-4">
               <div>
                 <p className="text-xs uppercase tracking-wider text-sky-400">
-                  Level {step + 1} · {SKILLS[item.skill]?.label}
+                  {sectionMode === "quick" ? "Step" : "Level"} {step + 1} of {items.length} · {SKILLS[item.skill]?.label}
                 </p>
                 <p className="font-medium mt-1">{item.question}</p>
               </div>
@@ -380,7 +448,7 @@ export function LectureLadder() {
                     <p className="mt-2">{grade.expected}</p>
                   </details>
                   <PrimaryButton loading={loading} onClick={next}>
-                    {step + 1 < (ladder?.items.length ?? 0) ? "Next level" : "Finish section"}
+                    {step + 1 < items.length ? "Next" : "Finish section"}
                   </PrimaryButton>
                 </div>
               )}
