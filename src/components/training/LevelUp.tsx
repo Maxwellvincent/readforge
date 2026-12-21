@@ -1,0 +1,411 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Award, CheckCircle2, ChevronRight, Compass, Flame, TrendingUp, XCircle } from "lucide-react";
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import type { LevelQuestion } from "@/lib/levels/ai";
+import type { SkillState } from "@/lib/levels/store";
+import {
+  AREAS,
+  CHALLENGE_ZONE,
+  difficultyFor,
+  LEVEL_SKILLS,
+  MASTERED,
+  rankFor,
+  SKILL_BY_ID,
+  type AreaId,
+  type LevelSkillId,
+} from "@/lib/levels/skills";
+import { cn } from "@/lib/utils";
+import { api, ErrorBox, GhostButton, PageHeader, Panel, PrimaryButton } from "./shared";
+
+type History = { day: string; overall: number; scores: Record<string, number> }[];
+type View = { kind: "home" } | { kind: "practice"; skill: LevelSkillId } | { kind: "placement"; area: AreaId };
+
+export function LevelUp() {
+  const [states, setStates] = useState<Record<string, SkillState> | null>(null);
+  const [history, setHistory] = useState<History>([]);
+  const [view, setView] = useState<View>({ kind: "home" });
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch("/api/levels");
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error ?? `Request failed (${res.status})`);
+      setStates(d.states);
+      setHistory(d.history);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't load your levels");
+    }
+  }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    load();
+  }, [load]);
+
+  const home = () => {
+    setView({ kind: "home" });
+    load();
+  };
+
+  if (view.kind === "practice") return <Practice skill={view.skill} start={states?.[view.skill]} onExit={home} />;
+  if (view.kind === "placement") return <Placement area={view.area} onDone={home} />;
+
+  const started = states ? Object.values(states).filter((s) => s.placed || s.answered > 0) : [];
+  const overall = started.length ? Math.round(started.reduce((a, s) => a + s.score, 0) / started.length) : 0;
+  const rank = rankFor(overall);
+  const mastered = started.filter((s) => s.score >= MASTERED).length;
+
+  return (
+    <div className="p-8 max-w-4xl mx-auto">
+      <PageHeader
+        title="Level Up"
+        subtitle="Every reading skill scored 0–100. Questions get harder as you climb; 80–100 is the challenge zone, and 100 means mastered."
+        icon={<TrendingUp className="w-6 h-6 text-orange-400" />}
+      />
+      <ErrorBox message={error} />
+
+      <div className="grid sm:grid-cols-3 gap-3 mb-6">
+        <Panel className="p-5">
+          <p className="text-xs text-muted-foreground flex items-center gap-1">
+            <Award className="w-3.5 h-3.5 text-orange-400" /> Rank
+          </p>
+          <p className="text-2xl font-bold">{started.length ? rank.name : "Unranked"}</p>
+          <p className="text-xs text-muted-foreground">
+            {!started.length ? "Take a placement test to get ranked" : rank.next ? `${rank.toNext} points to ${rank.next}` : "Top rank"}
+          </p>
+        </Panel>
+        <Panel className="p-5">
+          <p className="text-xs text-muted-foreground">Overall score</p>
+          <p className="text-2xl font-bold">{overall}</p>
+          <p className="text-xs text-muted-foreground">average of {started.length} skills started</p>
+        </Panel>
+        <Panel className="p-5">
+          <p className="text-xs text-muted-foreground">Mastered</p>
+          <p className="text-2xl font-bold">
+            {mastered} <span className="text-base text-muted-foreground font-normal">/ {LEVEL_SKILLS.length}</span>
+          </p>
+          <p className="text-xs text-muted-foreground">skills at 100</p>
+        </Panel>
+      </div>
+
+      {history.length > 1 && (
+        <Panel className="mb-6">
+          <p className="font-semibold mb-3">Growth</p>
+          <ResponsiveContainer width="100%" height={200}>
+            <LineChart data={history}>
+              <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+              <XAxis dataKey="day" tickFormatter={(d: string) => d.slice(5)} fontSize={12} />
+              <YAxis domain={[0, 100]} fontSize={12} />
+              <Tooltip />
+              <Line type="monotone" dataKey="overall" name="Overall" stroke="#fb923c" strokeWidth={2} dot={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </Panel>
+      )}
+
+      {!states ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : (
+        AREAS.map((area) => {
+          const skills = LEVEL_SKILLS.filter((s) => s.area === area.id);
+          const placed = skills.some((s) => states[s.id]?.placed);
+          return (
+            <div key={area.id} className="mb-6">
+              <div className="flex items-center justify-between mb-2">
+                <p className="font-semibold">{area.label}</p>
+                {!placed && (
+                  <GhostButton onClick={() => setView({ kind: "placement", area: area.id })}>
+                    <Compass className="w-4 h-4" /> Placement test
+                  </GhostButton>
+                )}
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                {skills.map((s) => {
+                  const st = states[s.id];
+                  return (
+                    <button
+                      key={s.id}
+                      onClick={() => setView({ kind: "practice", skill: s.id })}
+                      className="text-left bg-card border border-border rounded-2xl p-4 hover:border-orange-400/50 transition-colors"
+                    >
+                      <div className="flex items-center justify-between">
+                        <p className="font-medium">{s.label}</p>
+                        <span className={cn("text-lg font-bold", st.score >= MASTERED ? "text-amber-400" : st.score >= CHALLENGE_ZONE ? "text-orange-400" : "")}>
+                          {st.score >= MASTERED ? "★ 100" : st.score}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-0.5">{s.blurb}</p>
+                      <ScoreBar score={st.score} />
+                      <p className="text-xs text-muted-foreground mt-1">
+                        Level {difficultyFor(st.score)} questions · {st.answered} answered
+                        {st.answered > 0 && ` · ${Math.round((st.correct / st.answered) * 100)}% right`}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
+function ScoreBar({ score }: { score: number }) {
+  return (
+    <div className="relative h-2 bg-muted rounded-full mt-2">
+      <div className="absolute inset-y-0 left-[80%] right-0 bg-orange-400/15 rounded-r-full" title="Challenge zone" />
+      <div
+        className={cn("absolute inset-y-0 left-0 rounded-full", score >= MASTERED ? "bg-amber-400" : score >= CHALLENGE_ZONE ? "bg-orange-400" : "bg-sky-400")}
+        style={{ width: `${score}%` }}
+      />
+    </div>
+  );
+}
+
+function QuestionCard({
+  q,
+  picked,
+  onPick,
+}: {
+  q: LevelQuestion;
+  picked: number | null;
+  onPick: (i: number) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      {q.passage && <p className="leading-7 text-[15px] bg-muted/30 rounded-xl p-4 whitespace-pre-line">{q.passage}</p>}
+      <p className="font-medium whitespace-pre-line">{q.question.replace(/\*\*(.+?)\*\*/g, "“$1”")}</p>
+      <div className="space-y-2">
+        {q.choices.map((c, i) => (
+          <button
+            key={i}
+            disabled={picked !== null}
+            onClick={() => onPick(i)}
+            className={cn(
+              "w-full text-left rounded-xl border px-4 py-3 text-sm transition-colors",
+              picked === null && "border-border hover:bg-accent",
+              picked !== null && i === q.answer && "border-emerald-500 bg-emerald-500/10",
+              picked !== null && i === picked && i !== q.answer && "border-red-500 bg-red-500/10",
+              picked !== null && i !== q.answer && i !== picked && "border-border opacity-60"
+            )}
+          >
+            <span className="font-mono text-xs text-muted-foreground mr-2">{"ABCD"[i]}</span>
+            {c}
+          </button>
+        ))}
+      </div>
+      {picked !== null && <p className="text-sm text-muted-foreground">{q.explanation}</p>}
+    </div>
+  );
+}
+
+// ── Practice: unlimited questions at your level ──
+
+function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: SkillState; onExit: () => void }) {
+  const def = SKILL_BY_ID[skill];
+  const [score, setScore] = useState(start?.score ?? 0);
+  const [delta, setDelta] = useState<number | null>(null);
+  const [streak, setStreak] = useState(0);
+  const [queue, setQueue] = useState<LevelQuestion[]>([]);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [session, setSession] = useState({ answered: 0, correct: 0 });
+  const [error, setError] = useState<string | null>(null);
+  const fetching = useRef(false);
+  const [loading, setLoading] = useState(false);
+
+  const refill = useCallback(async () => {
+    if (fetching.current) return;
+    fetching.current = true;
+    setLoading(true);
+    try {
+      const d = await api<{ questions: LevelQuestion[] }>("/api/levels", { action: "questions", skill });
+      setQueue((q) => [...q, ...d.questions]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't get questions");
+    } finally {
+      fetching.current = false;
+      setLoading(false);
+    }
+  }, [skill]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    refill();
+  }, [refill]);
+
+  const q = queue[0];
+
+  async function pick(i: number) {
+    if (!q) return;
+    setPicked(i);
+    const correct = i === q.answer;
+    setSession((s) => ({ answered: s.answered + 1, correct: s.correct + (correct ? 1 : 0) }));
+    setStreak((s) => (correct ? s + 1 : 0));
+    try {
+      const st = await api<SkillState>("/api/levels", { action: "answer", skill, correct, stem: q.question });
+      setDelta(st.score - score);
+      setScore(st.score);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't save your answer");
+    }
+  }
+
+  function next() {
+    setPicked(null);
+    setDelta(null);
+    setQueue((qs) => qs.slice(1));
+    // Questions are made at your current level, so fetch the next batch near the end.
+    if (queue.length <= 2) refill();
+  }
+
+  return (
+    <div className="p-8 max-w-3xl mx-auto">
+      <button onClick={onExit} className="text-sm text-muted-foreground hover:text-foreground mb-3">
+        ← Level Up
+      </button>
+      <div className="flex items-end justify-between mb-2">
+        <div>
+          <h1 className="text-2xl font-bold">{def.label}</h1>
+          <p className="text-sm text-muted-foreground">{def.blurb}</p>
+        </div>
+        <div className="text-right">
+          <p className="text-xs text-muted-foreground">Score</p>
+          <p className={cn("text-3xl font-bold", score >= CHALLENGE_ZONE && "text-orange-400")}>
+            {score}
+            {delta !== null && delta !== 0 && (
+              <span className={cn("text-sm ml-1", delta > 0 ? "text-emerald-500" : "text-red-500")}>
+                {delta > 0 ? `+${delta}` : delta}
+              </span>
+            )}
+          </p>
+        </div>
+      </div>
+      <ScoreBar score={score} />
+      <p className="text-xs text-muted-foreground mt-1 mb-5 flex items-center gap-3">
+        <span>Level {difficultyFor(score)} questions</span>
+        {score >= CHALLENGE_ZONE && score < MASTERED && <span className="text-orange-400">Challenge zone: misses cost more</span>}
+        {streak >= 3 && (
+          <span className="text-orange-400 flex items-center gap-1">
+            <Flame className="w-3 h-3" /> {streak} in a row
+          </span>
+        )}
+        <span className="ml-auto">
+          This session: {session.correct}/{session.answered}
+        </span>
+      </p>
+
+      <ErrorBox message={error} />
+      {score >= MASTERED && picked === null && (
+        <Panel className="mb-4 border-amber-400/40">
+          <p className="font-semibold text-amber-400">★ Mastered</p>
+          <p className="text-sm text-muted-foreground">Keep practicing to stay sharp, or pick another skill.</p>
+        </Panel>
+      )}
+
+      <Panel>
+        {!q ? (
+          <p className="text-sm text-muted-foreground">Writing questions at your level…</p>
+        ) : (
+          <>
+            <QuestionCard q={q} picked={picked} onPick={pick} />
+            {picked !== null && (
+              <PrimaryButton className="mt-4" onClick={next} disabled={queue.length <= 1 && loading}>
+                Next <ChevronRight className="w-4 h-4" />
+              </PrimaryButton>
+            )}
+          </>
+        )}
+      </Panel>
+    </div>
+  );
+}
+
+// ── Placement: one easier and one harder question per skill ──
+
+interface PlacementSet {
+  skill: LevelSkillId;
+  easy: LevelQuestion;
+  hard: LevelQuestion;
+}
+
+function Placement({ area, onDone }: { area: AreaId; onDone: () => void }) {
+  const [sets, setSets] = useState<PlacementSet[] | null>(null);
+  const [i, setI] = useState(0);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [answers, setAnswers] = useState<boolean[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    api<{ sets: PlacementSet[] }>("/api/levels", { action: "placement", area })
+      .then((d) => setSets(d.sets))
+      .catch((e) => setError(e instanceof Error ? e.message : "Couldn't build the placement test"));
+  }, [area]);
+
+  const items = (sets ?? []).flatMap((s) => [
+    { skill: s.skill, q: s.easy },
+    { skill: s.skill, q: s.hard },
+  ]);
+  const item = items[i];
+  const label = AREAS.find((a) => a.id === area)?.label;
+
+  async function finish(all: boolean[]) {
+    setSaving(true);
+    try {
+      const results = (sets ?? []).map((s, k) => ({ skill: s.skill, easy: all[k * 2], hard: all[k * 2 + 1] }));
+      await api("/api/levels", { action: "placed", results });
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't save placement");
+      setSaving(false);
+    }
+  }
+
+  function next() {
+    const all = [...answers, picked === item.q.answer];
+    setAnswers(all);
+    setPicked(null);
+    if (i + 1 >= items.length) finish(all);
+    else setI(i + 1);
+  }
+
+  return (
+    <div className="p-8 max-w-3xl mx-auto">
+      <button onClick={onDone} className="text-sm text-muted-foreground hover:text-foreground mb-3">
+        ← Level Up
+      </button>
+      <h1 className="text-2xl font-bold">Placement: {label}</h1>
+      <p className="text-sm text-muted-foreground mb-5">
+        Two questions per skill, one easier and one harder. This sets your starting score; practice moves it from there.
+      </p>
+      <ErrorBox message={error} />
+      <Panel>
+        {!sets ? (
+          <p className="text-sm text-muted-foreground">Building your placement test… (about 20 seconds)</p>
+        ) : !item ? (
+          <p className="text-sm text-muted-foreground">{saving ? "Saving your starting levels…" : "No questions came back. Try again."}</p>
+        ) : (
+          <>
+            <p className="text-xs text-muted-foreground mb-3">
+              {i + 1} of {items.length} · {SKILL_BY_ID[item.skill].label}
+            </p>
+            <QuestionCard q={item.q} picked={picked} onPick={setPicked} />
+            {picked !== null && (
+              <div className="mt-4 flex items-center gap-3">
+                {picked === item.q.answer ? <CheckCircle2 className="w-5 h-5 text-emerald-500" /> : <XCircle className="w-5 h-5 text-red-500" />}
+                <PrimaryButton loading={saving} onClick={next}>
+                  {i + 1 >= items.length ? "See my levels" : "Next"}
+                </PrimaryButton>
+              </div>
+            )}
+          </>
+        )}
+      </Panel>
+    </div>
+  );
+}

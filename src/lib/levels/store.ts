@@ -1,0 +1,88 @@
+// Level Up storage: users/{uid}/levels/{skillId} and users/{uid}/levelHistory/{YYYY-MM-DD}.
+import { adminDb } from "@/lib/firebase/admin";
+import { LEVEL_SKILLS, MASTERED, nextScore, placementScore, type LevelSkillId } from "./skills";
+
+export interface SkillState {
+  skill: LevelSkillId;
+  score: number;
+  answered: number;
+  correct: number;
+  streak: number;
+  best: number;
+  placed: boolean;
+  masteredAt: string | null;
+  updatedAt: string;
+  recent: string[]; // recent question stems, to avoid repeats
+}
+
+function col(uid: string) {
+  return adminDb().collection("users").doc(uid).collection("levels");
+}
+
+function blank(skill: LevelSkillId): SkillState {
+  return { skill, score: 0, answered: 0, correct: 0, streak: 0, best: 0, placed: false, masteredAt: null, updatedAt: new Date().toISOString(), recent: [] };
+}
+
+export async function getStates(uid: string): Promise<Record<string, SkillState>> {
+  const snap = await col(uid).get();
+  const out: Record<string, SkillState> = {};
+  for (const s of LEVEL_SKILLS) out[s.id] = blank(s.id);
+  snap.docs.forEach((d) => (out[d.id] = { ...blank(d.id as LevelSkillId), ...(d.data() as SkillState) }));
+  return out;
+}
+
+export async function getState(uid: string, skill: LevelSkillId): Promise<SkillState> {
+  const d = await col(uid).doc(skill).get();
+  return d.exists ? { ...blank(skill), ...(d.data() as SkillState) } : blank(skill);
+}
+
+export async function recordAnswer(uid: string, skill: LevelSkillId, correct: boolean, stem: string): Promise<SkillState> {
+  const s = await getState(uid, skill);
+  const score = nextScore(s.score, correct);
+  const now = new Date().toISOString();
+  const next: SkillState = {
+    ...s,
+    score,
+    answered: s.answered + 1,
+    correct: s.correct + (correct ? 1 : 0),
+    streak: correct ? s.streak + 1 : 0,
+    best: Math.max(s.best, score),
+    masteredAt: s.masteredAt ?? (score >= MASTERED ? now : null),
+    updatedAt: now,
+    recent: [...s.recent, stem.slice(0, 120)].slice(-25),
+  };
+  await col(uid).doc(skill).set(next);
+  await snapshot(uid);
+  return next;
+}
+
+export async function recordPlacement(uid: string, results: { skill: LevelSkillId; easy: boolean; hard: boolean }[]) {
+  const now = new Date().toISOString();
+  const batch = adminDb().batch();
+  for (const r of results) {
+    const s = await getState(uid, r.skill);
+    const score = placementScore(r.easy, r.hard);
+    batch.set(col(uid).doc(r.skill), { ...s, score: Math.max(s.score, score), best: Math.max(s.best, score), placed: true, updatedAt: now });
+  }
+  await batch.commit();
+  await snapshot(uid);
+}
+
+/** One row per day with every skill's score, for the growth chart. */
+async function snapshot(uid: string) {
+  const states = await getStates(uid);
+  const started = Object.values(states).filter((s) => s.placed || s.answered > 0);
+  const overall = started.length ? Math.round(started.reduce((a, s) => a + s.score, 0) / started.length) : 0;
+  const day = new Date().toISOString().slice(0, 10);
+  await adminDb()
+    .collection("users")
+    .doc(uid)
+    .collection("levelHistory")
+    .doc(day)
+    .set({ day, overall, scores: Object.fromEntries(started.map((s) => [s.skill, s.score])) });
+}
+
+export async function getHistory(uid: string, days = 120) {
+  const snap = await adminDb().collection("users").doc(uid).collection("levelHistory").orderBy("day", "desc").limit(days).get();
+  return snap.docs.map((d) => d.data() as { day: string; overall: number; scores: Record<string, number> }).reverse();
+}

@@ -12,7 +12,7 @@ import {
   Target,
   User,
   Flame,
-  Gauge, BookA,
+  Gauge, BookA, TrendingUp,
   LogOut,
 } from "lucide-react";
 import { signOut as firebaseSignOut } from "@/lib/firebase/auth-actions";
@@ -23,6 +23,7 @@ const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/train", label: "Training Grounds", icon: Flame },
   { href: "/train/power", label: "Power Level", icon: Gauge },
+  { href: "/train/levels", label: "Level Up", icon: TrendingUp },
   { href: "/train/words", label: "Word Bank", icon: BookA },
   { href: "/library", label: "Article Library", icon: Library },
   { href: "/books", label: "My Books", icon: BookOpen },
