@@ -1,4 +1,3 @@
-import { JSDOM } from "jsdom";
 
 // PubMed E-utilities: free, no key needed (3 requests/second).
 const EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils";
@@ -37,26 +36,49 @@ export async function fetchPapers(pmids: string[]): Promise<PaperSummary[]> {
   return parsePubmedXml(xml);
 }
 
+// Plain string parsing: PubMed's XML is regular, and a DOM library here
+// crashed the route on Vercel.
+function decode(t: string): string {
+  return t
+    .replace(/<[^>]+>/g, "")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function tag(xml: string, name: string): string {
+  const m = xml.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`));
+  return m ? decode(m[1]) : "";
+}
+
 export function parsePubmedXml(xml: string): PaperSummary[] {
-  const doc = new JSDOM(xml, { contentType: "text/xml" }).window.document;
-  return [...doc.querySelectorAll("PubmedArticle")].map((a) => {
-    const pmid = a.querySelector("MedlineCitation > PMID")?.textContent?.trim() ?? "";
-    const abstract = [...a.querySelectorAll("Abstract > AbstractText")]
-      .map((p) => {
-        const label = p.getAttribute("Label");
-        const text = (p.textContent ?? "").trim();
-        return label ? `${label[0]}${label.slice(1).toLowerCase()}: ${text}` : text;
-      })
-      .join("\n\n");
-    const year = a.querySelector("PubDate > Year")?.textContent ?? a.querySelector("PubDate > MedlineDate")?.textContent ?? "";
-    const month = a.querySelector("PubDate > Month")?.textContent ?? "";
-    return {
-      pmid,
-      title: (a.querySelector("ArticleTitle")?.textContent ?? "").trim(),
-      journal: (a.querySelector("Journal > Title")?.textContent ?? "").trim(),
-      date: `${month} ${year}`.trim(),
-      abstract,
-      url: `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`,
-    };
-  }).filter((p) => p.pmid && p.abstract);
+  const articles = [...xml.matchAll(/<PubmedArticle>([\s\S]*?)<\/PubmedArticle>/g)].map((m) => m[1]);
+  return articles
+    .map((a) => {
+      const pmid = tag(a.match(/<MedlineCitation[\s\S]*?<\/MedlineCitation>/)?.[0] ?? a, "PMID");
+      const abstractXml = a.match(/<Abstract>([\s\S]*?)<\/Abstract>/)?.[1] ?? "";
+      const abstract = [...abstractXml.matchAll(/<AbstractText([^>]*)>([\s\S]*?)<\/AbstractText>/g)]
+        .map(([, attrs, body]) => {
+          const label = attrs.match(/Label="([^"]*)"/)?.[1];
+          const text = decode(body);
+          return label ? `${label[0]}${label.slice(1).toLowerCase()}: ${text}` : text;
+        })
+        .join("\n\n");
+      const pubDate = a.match(/<PubDate>([\s\S]*?)<\/PubDate>/)?.[1] ?? "";
+      const year = tag(pubDate, "Year") || tag(pubDate, "MedlineDate");
+      const month = tag(pubDate, "Month");
+      const journalXml = a.match(/<Journal>([\s\S]*?)<\/Journal>/)?.[1] ?? "";
+      return {
+        pmid,
+        title: tag(a, "ArticleTitle"),
+        journal: tag(journalXml, "Title"),
+        date: `${month} ${year}`.trim(),
+        abstract,
+        url: `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`,
+      };
+    })
+    .filter((p) => p.pmid && p.abstract);
 }
