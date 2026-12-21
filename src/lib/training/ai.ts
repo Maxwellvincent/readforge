@@ -9,7 +9,7 @@ When a wrong answer comes from missing background knowledge rather than misreadi
 Error tags: K = knowledge gap, C = concept mixed up, M = mechanism / causal chain wrong (right pieces, wrong order or wrong links), R = reading (missed or misread what the text said).
 Always respond with valid JSON only, no markdown fences.`;
 
-async function askJSON<T>(prompt: string, maxTokens = 2048): Promise<T> {
+export async function askJSON<T>(prompt: string, maxTokens = 2048): Promise<T> {
   if (!hasLLM()) throw new Error("No AI provider set: add OLLAMA_API_KEY or ANTHROPIC_API_KEY.");
   const response = await llm.messages.create({
     model: MODEL,

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type { Article, KeyClauseAnalysis, CARSQuestion } from "@/types";
 import { RSVPModal } from "./RSVPModal";
+import { WordCapture } from "@/components/training/WordCapture";
 import { detectRhetoricalCues, isKeySentence } from "@/lib/cambridge/rhetorical-cues";
 import {
   analyzeKeyClause,
@@ -185,6 +186,7 @@ export function ArticleReader({ article }: Props) {
 
   return (
     <div className="min-h-screen">
+      <WordCapture source={article.source} />
       {/* RSVP overlay */}
       {rsvpOpen && (
         <RSVPModal
