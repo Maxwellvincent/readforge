@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { GraduationCap, Eye, Lightbulb, Upload, CheckCircle2, Zap, Layers, AlertTriangle } from "lucide-react";
 import type { AnswerGrade, Ladder, LectureSection, RecallGrade } from "@/lib/training/ai";
@@ -81,6 +81,20 @@ export function LectureLadder() {
   const sectionWeak = results.some((r) => r.score < WEAK_SCORE);
   const isReconstruction = item?.skill === "reconstruction";
   const hintCap = item ? profile?.hints[item.skill] ?? 2 : 0;
+
+  // "Quick pass this chapter" from My Books hands over the chapter text.
+  useEffect(() => {
+    const raw = sessionStorage.getItem("lecture-text");
+    if (!raw) return;
+    sessionStorage.removeItem("lecture-text");
+    const { title, sections: handed } = JSON.parse(raw) as { title: string; sections: LectureSection[] };
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setLectureTitle(title);
+    setDomain("nonmedical");
+    setSections(handed);
+    setPhase("sections");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function upload() {
     setLoading(true);
