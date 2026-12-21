@@ -4,6 +4,7 @@ import Parser from "rss-parser";
 import { RSS_FEEDS, articleFromRSSItem } from "@/lib/rss";
 import type { Article } from "@/types";
 import { archiveArticles, listArchive } from "@/lib/articleArchive";
+import { listKept } from "@/lib/training/keepers";
 
 const parser = new Parser({
   customFields: {
@@ -61,7 +62,12 @@ export async function GET(request: Request) {
   const older = archived
     .filter((a) => !seen.has(a.id))
     .map((a) => ({ ...a, content: a.excerpt }));
-  let articles: Article[] = [...live, ...older];
+  // Articles kept for good (your best interest matches) stay after the 2-week window.
+  const keptArticles = (await listKept(user.uid).catch(() => []))
+    .map((k) => k.article)
+    .filter((a): a is Article => !!a && !seen.has(a.id) && !older.some((o) => o.id === a.id))
+    .filter((a) => !source || a.source === source);
+  let articles: Article[] = [...live, ...older, ...keptArticles];
 
   // Filter
   if (level) articles = articles.filter((a) => a.reading_level === level);
