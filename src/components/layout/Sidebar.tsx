@@ -15,7 +15,6 @@ import {
   Gauge, BookA, TrendingUp,
   LogOut,
 } from "lucide-react";
-import { signOut as firebaseSignOut } from "@/lib/firebase/auth-actions";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 
@@ -37,6 +36,8 @@ export function Sidebar() {
   const router = useRouter();
 
   async function signOut() {
+    // Loaded on click so the Firebase SDK stays out of every page's bundle.
+    const { signOut: firebaseSignOut } = await import("@/lib/firebase/auth-actions");
     await firebaseSignOut();
     router.push("/");
     router.refresh();
