@@ -1,4 +1,4 @@
-import { hasLLM, llm, MODEL, textOf } from "@/lib/ai/client";
+import { extractJSON, generate, hasLLM } from "@/lib/ai/client";
 import type { DiagnosticPassage, IdeaUnit } from "./passages";
 import type { ErrorTag, SkillId } from "./skills";
 
@@ -11,16 +11,23 @@ Always respond with valid JSON only, no markdown fences.`;
 
 export async function askJSON<T>(prompt: string, maxTokens = 2048): Promise<T> {
   if (!hasLLM()) throw new Error("No AI provider set: add OLLAMA_API_KEY or ANTHROPIC_API_KEY.");
-  const response = await llm.messages.create({
-    model: MODEL,
-    max_tokens: maxTokens,
-    system: COACH,
-    messages: [{ role: "user", content: prompt }],
-  });
-  const raw = textOf(response.content).replace(/```(?:json)?/g, "");
-  const match = raw.match(/[[{][\s\S]*[\]}]/);
-  if (!match) throw new Error("Model returned no JSON");
-  return JSON.parse(match[0]) as T;
+  let last: Awaited<ReturnType<typeof generate>> | null = null;
+  // Second try: more room and a blunt reminder, for models that drift into prose.
+  for (const attempt of [0, 1]) {
+    last = await generate({
+      system: COACH,
+      prompt: attempt ? `${prompt}\n\nReply with the JSON only. No explanation, no markdown.` : prompt,
+      maxTokens: attempt ? maxTokens * 2 : maxTokens,
+    });
+    const parsed = extractJSON<T>(last.text) ?? extractJSON<T>(last.thinking);
+    if (parsed !== undefined) return parsed;
+  }
+  console.error("askJSON: no JSON", { stop: last?.stopReason, text: last?.text.slice(0, 500) });
+  throw new Error(
+    last?.stopReason === "max_tokens"
+      ? "The AI ran out of room before finishing. Try again."
+      : "The AI's reply couldn't be read. Try again.",
+  );
 }
 
 // ── Recall grading (free recall, cued recall, reconstruction, 24h) ──

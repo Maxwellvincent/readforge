@@ -54,3 +54,71 @@ export function hasLLM(): boolean {
 export function textOf(content: Anthropic.Messages.ContentBlock[]): string {
   return content.map((b) => (b.type === "text" ? b.text : "")).join("");
 }
+
+/** Strips reasoning that some models (DeepSeek, Qwen) put inline as <think> tags. */
+function stripThink(s: string): string {
+  return s.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/^[\s\S]*<\/think>/i, "");
+}
+
+export interface Generated {
+  text: string;
+  thinking: string;
+  stopReason: string | null;
+}
+
+/**
+ * One call to the model. On Ollama, thinking is switched off: reasoning models
+ * otherwise spend the token budget thinking and return little or no text.
+ */
+export async function generate(opts: { system: string; prompt: string; maxTokens: number }): Promise<Generated> {
+  const response = await llm.messages.create({
+    model: MODEL,
+    max_tokens: opts.maxTokens,
+    system: opts.system,
+    messages: [{ role: "user", content: opts.prompt }],
+    ...(PROVIDER === "ollama" ? { thinking: { type: "disabled" as const } } : {}),
+  });
+  const thinking = response.content.map((b) => (b.type === "thinking" ? b.thinking : "")).join("");
+  return { text: stripThink(textOf(response.content)).trim(), thinking, stopReason: response.stop_reason ?? null };
+}
+
+/**
+ * Finds the first complete JSON object or array in model output: ignores code
+ * fences, <think> blocks and chatter before or after, and tolerates trailing commas.
+ */
+export function extractJSON<T>(raw: string): T | undefined {
+  const s = stripThink(raw).replace(/```(?:json)?/gi, "");
+  for (let start = 0; start < s.length; start++) {
+    const open = s[start];
+    if (open !== "{" && open !== "[") continue;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let i = start; i < s.length; i++) {
+      const c = s[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (c === "\\") esc = true;
+        else if (c === '"') inStr = false;
+        continue;
+      }
+      if (c === '"') inStr = true;
+      else if (c === "{" || c === "[") depth++;
+      else if (c === "}" || c === "]") {
+        depth--;
+        if (depth === 0) {
+          const chunk = s.slice(start, i + 1);
+          for (const attempt of [chunk, chunk.replace(/,\s*([}\]])/g, "$1")]) {
+            try {
+              return JSON.parse(attempt) as T;
+            } catch {
+              /* try the next form */
+            }
+          }
+          break; // not valid JSON from this start; look for the next brace
+        }
+      }
+    }
+  }
+  return undefined;
+}
