@@ -25,6 +25,7 @@ const NAV_ITEMS = [
   { href: "/train/power", label: "Power Level", icon: Gauge },
   { href: "/train/words", label: "Word Bank", icon: BookA },
   { href: "/library", label: "Article Library", icon: Library },
+  { href: "/books", label: "My Books", icon: BookOpen },
   { href: "/speed", label: "Speed Trainer", icon: Zap },
   { href: "/grammar", label: "Grammar", icon: Layers },
   { href: "/cars", label: "CARS Prep", icon: Target },

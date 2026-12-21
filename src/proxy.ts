@@ -23,6 +23,7 @@ import { verifySessionCookieEdge } from "@/lib/firebase/verify-edge";
 const APP_PREFIXES = [
   "/dashboard",
   "/library",
+  "/books",
   "/grammar",
   "/speed",
   "/cars",
