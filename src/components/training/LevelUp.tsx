@@ -151,7 +151,66 @@ export function LevelUp() {
           );
         })
       )}
+
+      <RecentReading />
     </div>
+  );
+}
+
+type ReadingRow = {
+  id: string;
+  kind: "open" | "quiz" | "rsvp";
+  title: string | null;
+  url: string | null;
+  wpm: number | null;
+  rampTo: number | null;
+  correct: number | null;
+  total: number | null;
+  score: number | null;
+  at: string;
+};
+
+/** What you've opened, sped through and been quizzed on, newest first. */
+function RecentReading() {
+  const [rows, setRows] = useState<ReadingRow[] | null>(null);
+  useEffect(() => {
+    fetch("/api/reading/log")
+      .then((r) => (r.ok ? r.json() : { entries: [] }))
+      .then((d) => setRows(d.entries ?? []))
+      .catch(() => setRows([]));
+  }, []);
+  if (!rows) return null;
+  const label = { open: "Read", quiz: "Quiz", rsvp: "RSVP" } as const;
+  return (
+    <Panel className="mt-2">
+      <p className="font-semibold mb-1">Recent reading</p>
+      <p className="text-xs text-muted-foreground mb-3">
+        Articles you open, RSVP runs and quiz scores. Article quiz answers also count toward the skills above.
+      </p>
+      {rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Nothing yet. Open an article or do an RSVP run and it shows up here.</p>
+      ) : (
+        <ul className="divide-y divide-border">
+          {rows.map((r) => (
+            <li key={r.id} className="py-2 flex items-center gap-3 text-sm">
+              <span className="text-[10px] uppercase tracking-wide w-12 shrink-0 text-muted-foreground">{label[r.kind] ?? r.kind}</span>
+              <span className="flex-1 min-w-0 truncate">
+                {r.url ? (
+                  <a href={r.url} target="_blank" rel="noreferrer" className="hover:underline">{r.title ?? "Untitled"}</a>
+                ) : (
+                  r.title ?? "Untitled"
+                )}
+              </span>
+              <span className="shrink-0 text-xs text-muted-foreground text-right">
+                {r.wpm ? `${r.wpm}${r.rampTo ? `→${r.rampTo}` : ""} wpm` : ""}
+                {r.score !== null ? `${r.wpm ? " · " : ""}${r.correct ?? "?"}/${r.total ?? "?"} (${r.score}%)` : ""}
+                <span className="block">{new Date(r.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
   );
 }
 

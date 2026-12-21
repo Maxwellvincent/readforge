@@ -36,7 +36,7 @@ export async function getState(uid: string, skill: LevelSkillId): Promise<SkillS
   return d.exists ? { ...blank(skill), ...(d.data() as SkillState) } : blank(skill);
 }
 
-export async function recordAnswer(uid: string, skill: LevelSkillId, correct: boolean, stem: string): Promise<SkillState> {
+async function applyAnswer(uid: string, skill: LevelSkillId, correct: boolean, stem: string): Promise<SkillState> {
   const s = await getState(uid, skill);
   const score = nextScore(s.score, correct);
   const now = new Date().toISOString();
@@ -52,8 +52,19 @@ export async function recordAnswer(uid: string, skill: LevelSkillId, correct: bo
     recent: [...s.recent, stem.slice(0, 120)].slice(-25),
   };
   await col(uid).doc(skill).set(next);
+  return next;
+}
+
+export async function recordAnswer(uid: string, skill: LevelSkillId, correct: boolean, stem: string): Promise<SkillState> {
+  const next = await applyAnswer(uid, skill, correct, stem);
   await snapshot(uid);
   return next;
+}
+
+/** Answers from real reading (article quizzes), applied in order with one snapshot. */
+export async function recordAnswers(uid: string, items: { skill: LevelSkillId; correct: boolean; stem: string }[]) {
+  for (const it of items) await applyAnswer(uid, it.skill, it.correct, it.stem);
+  if (items.length) await snapshot(uid);
 }
 
 export async function recordPlacement(uid: string, results: { skill: LevelSkillId; easy: boolean; hard: boolean }[]) {

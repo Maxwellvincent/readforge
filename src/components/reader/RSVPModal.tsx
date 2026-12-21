@@ -7,6 +7,7 @@ interface Props {
   text: string;
   title: string;
   defaultWpm?: number;
+  articleId?: string;
   onClose: () => void;
 }
 
@@ -20,13 +21,30 @@ function getPivot(word: string): number {
   return Math.round(len * (PIVOT_RATIOS[Math.min(len, 9)] ?? 0.4));
 }
 
-export function RSVPModal({ text, title, defaultWpm = 250, onClose }: Props) {
+export function RSVPModal({ text, title, defaultWpm = 250, articleId, onClose }: Props) {
   const words = text.trim().split(/\s+/).filter(Boolean);
   const [wpm, setWpm] = useState(Math.round(defaultWpm / 25) * 25);
   const [wordIndex, setWordIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [finished, setFinished] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const savedRun = useRef(false);
+
+  // A finished run goes to your speed history and reading log.
+  function saveRun() {
+    if (savedRun.current) return;
+    savedRun.current = true;
+    setSaveState("saving");
+    fetch("/api/speed/save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ wpm, mode: "rsvp", title, words: words.length, articleId }),
+      signal: AbortSignal.timeout(15000),
+    })
+      .then((r) => setSaveState(r.ok ? "saved" : "error"))
+      .catch(() => setSaveState("error"));
+  }
 
   const msPerWord = Math.round((60 / wpm) * 1000);
   const currentWord = words[wordIndex] ?? "";
@@ -39,7 +57,7 @@ export function RSVPModal({ text, title, defaultWpm = 250, onClose }: Props) {
   }, []);
 
   const start = useCallback(() => {
-    if (finished) { setWordIndex(0); setFinished(false); }
+    if (finished) { setWordIndex(0); setFinished(false); savedRun.current = false; setSaveState("idle"); }
     setPlaying(true);
   }, [finished]);
 
@@ -47,6 +65,8 @@ export function RSVPModal({ text, title, defaultWpm = 250, onClose }: Props) {
     stop();
     setWordIndex(0);
     setFinished(false);
+    savedRun.current = false;
+    setSaveState("idle");
   }
 
   useEffect(() => {
@@ -56,6 +76,7 @@ export function RSVPModal({ text, title, defaultWpm = 250, onClose }: Props) {
           if (prev >= words.length - 1) {
             stop();
             setFinished(true);
+            saveRun();
             return prev;
           }
           return prev + 1;
@@ -161,6 +182,11 @@ export function RSVPModal({ text, title, defaultWpm = 250, onClose }: Props) {
           {wordIndex + 1} / {words.length}
           {finished && <span className="ml-3 text-[var(--sage-ink)] font-medium">· Complete!</span>}
         </p>
+        {finished && (
+          <p className="-mt-10 mb-8 text-xs text-muted-foreground">
+            {saveState === "saving" ? "Saving…" : saveState === "saved" ? `Saved: ${wpm} WPM in your reading log. Close and hit Quiz Me to test comprehension.` : saveState === "error" ? "Couldn't save this run." : ""}
+          </p>
+        )}
 
         {/* Controls */}
         <div className="flex items-center gap-4">

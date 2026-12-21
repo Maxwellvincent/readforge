@@ -9,12 +9,11 @@ import {
   Brain,
   Zap,
   Info,
-  ChevronDown,
-  ChevronUp,
   ExternalLink,
 } from "lucide-react";
 import type { Article, KeyClauseAnalysis, CARSQuestion } from "@/types";
 import { RSVPModal } from "./RSVPModal";
+import { SteppedQuiz, fromCars } from "@/components/quiz/SteppedQuiz";
 import { WordCapture } from "@/components/training/WordCapture";
 import { detectRhetoricalCues, isKeySentence } from "@/lib/cambridge/rhetorical-cues";
 import {
@@ -50,8 +49,7 @@ export function ArticleReader({ article }: Props) {
   const [selectedSentence, setSelectedSentence] = useState<KeyClauseAnalysis | null>(null);
   const [quizMode, setQuizMode] = useState(false);
   const [questions, setQuestions] = useState<CARSQuestion[]>([]);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [showResults, setShowResults] = useState(false);
+  const [quizResult, setQuizResult] = useState<{ score: number; correct: number; total: number; leveled: number | null } | null>(null);
   const [loadingQuiz, setLoadingQuiz] = useState(false);
   const [expandedCue, setExpandedCue] = useState<string | null>(null);
   const startTime = useRef(Date.now());
@@ -91,12 +89,33 @@ export function ArticleReader({ article }: Props) {
   }, []);
 
   const displayContent = fullText ?? rssContent;
+
+  // Reading log: one "open" entry per visit, once we know the word count.
+  const logged = useRef(false);
+  useEffect(() => {
+    const ready = !isShortContent || !article.source_url || fullText !== null || fetchError !== null;
+    if (logged.current || !ready) return;
+    logged.current = true;
+    fetch("/api/reading/log", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind: "open",
+        title: article.title,
+        url: article.source_url,
+        articleId: article.id,
+        words: displayContent.split(/\s+/).filter(Boolean).length,
+      }),
+    }).catch(() => {});
+  }, [isShortContent, fullText, fetchError, displayContent, article.title, article.source_url, article.id]);
   const paragraphs = splitIntoParagraphs(displayContent);
   const readTime = estimateReadTime(displayContent.split(/\s+/).length);
 
   async function generateQuiz() {
     setLoadingQuiz(true);
     setQuizMode(true);
+    setQuizResult(null);
+    setQuestions([]);
     try {
       const res = await fetch("/api/questions", {
         method: "POST",
@@ -115,13 +134,33 @@ export function ArticleReader({ article }: Props) {
     }
   }
 
-  function submitQuiz() {
-    setShowResults(true);
-  }
+  const stepQuestions = fromCars(questions);
 
-  const score = showResults
-    ? questions.filter((q) => answers[q.id] === q.correctAnswer).length
-    : 0;
+  async function submitQuiz(picked: number[], score: number) {
+    const correct = picked.filter((a, i) => a === stepQuestions[i].correctIndex).length;
+    setQuizResult({ score, correct, total: stepQuestions.length, leveled: null });
+    try {
+      const res = await fetch("/api/reading/log", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "quiz",
+          title: article.title,
+          url: article.source_url,
+          articleId: article.id,
+          words: displayContent.split(/\s+/).filter(Boolean).length,
+          correct,
+          total: stepQuestions.length,
+          score,
+          answers: stepQuestions.map((q, i) => ({ type: q.type, question: q.question, correct: picked[i] === q.correctIndex })),
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      setQuizResult({ score, correct, total: stepQuestions.length, leveled: res.ok ? (d.leveled ?? 0) : -1 });
+    } catch {
+      setQuizResult({ score, correct, total: stepQuestions.length, leveled: -1 });
+    }
+  }
 
   function handleSentenceClick(sentence: string) {
     if (!cambridgeMode) return;
@@ -192,6 +231,7 @@ export function ArticleReader({ article }: Props) {
         <RSVPModal
           text={displayContent}
           title={article.title}
+          articleId={article.id}
           onClose={() => setRsvpOpen(false)}
         />
       )}
@@ -430,8 +470,7 @@ export function ArticleReader({ article }: Props) {
               <button
                 onClick={() => {
                   setQuizMode(false);
-                  setShowResults(false);
-                  setAnswers({});
+                  setQuizResult(null);
                 }}
                 className="text-sm text-muted-foreground hover:text-foreground"
               >
@@ -446,46 +485,41 @@ export function ArticleReader({ article }: Props) {
               </div>
             ) : (
               <div className="space-y-6">
-                {questions.map((q, qi) => (
-                  <QuizQuestion
-                    key={q.id}
-                    question={q}
-                    index={qi + 1}
-                    selected={answers[q.id]}
-                    showResult={showResults}
-                    onSelect={(choice) =>
-                      setAnswers((prev) => ({ ...prev, [q.id]: choice }))
-                    }
-                  />
-                ))}
-
-                {!showResults && questions.length > 0 && (
-                  <button
-                    onClick={submitQuiz}
-                    disabled={Object.keys(answers).length < questions.length}
-                    className="w-full bg-primary text-primary-foreground py-3 rounded-xl font-semibold hover:bg-primary/90 transition-colors disabled:opacity-50"
-                  >
-                    Submit Quiz
-                  </button>
+                {stepQuestions.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">Couldn&apos;t make questions for this article. Try Quiz Me again.</p>
+                ) : (
+                  <div className="bg-card border border-border rounded-[10px] p-5">
+                    <SteppedQuiz key={stepQuestions[0].question} questions={stepQuestions} onSubmit={submitQuiz} />
+                  </div>
                 )}
 
-                {showResults && (
+                {quizResult && (
                   <div className="bg-card border border-border rounded-[10px] p-6 text-center">
                     <div
                       className={`text-5xl font-bold mb-2 ${
-                        score / questions.length >= 0.8
+                        quizResult.score >= 80
                           ? "text-[var(--sage-ink)]"
-                          : score / questions.length >= 0.6
+                          : quizResult.score >= 60
                           ? "text-[var(--sand-ink)]"
                           : "text-[var(--rose-ink)]"
                       }`}
                     >
-                      {score}/{questions.length}
+                      {quizResult.correct}/{quizResult.total}
                     </div>
-                    <p className="text-muted-foreground">
-                      {Math.round((score / questions.length) * 100)}% comprehension
+                    <p className="text-muted-foreground">{quizResult.score}% comprehension</p>
+                    <p className="text-xs text-muted-foreground mt-3">
+                      {quizResult.leveled === null
+                        ? "Saving…"
+                        : quizResult.leveled === -1
+                        ? "Couldn't save this score."
+                        : quizResult.leveled > 0
+                        ? `Saved to your reading log. ${quizResult.leveled} answers counted toward your Level Up skills.`
+                        : "Saved to your reading log."}
+                      {quizResult.leveled !== null && quizResult.leveled > 0 && (
+                        <> <Link href="/train/levels" className="text-primary hover:underline">See Level Up →</Link></>
+                      )}
                     </p>
-                    {score / questions.length < 0.7 && (
+                    {quizResult.score < 70 && (
                       <p className="text-sm text-muted-foreground mt-3">
                         Re-read the article in Cambridge Mode to identify key
                         sentences and rhetorical cues.
@@ -498,79 +532,6 @@ export function ArticleReader({ article }: Props) {
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-function QuizQuestion({
-  question,
-  index,
-  selected,
-  showResult,
-  onSelect,
-}: {
-  question: CARSQuestion;
-  index: number;
-  selected?: string;
-  showResult: boolean;
-  onSelect: (choice: string) => void;
-}) {
-  const [showExplanation, setShowExplanation] = useState(false);
-  const isCorrect = selected === question.correctAnswer;
-
-  return (
-    <div className="bg-card border border-border rounded-[10px] p-5">
-      <div className="flex items-start gap-3 mb-4">
-        <span className="bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] text-primary text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-0.5">
-          {index}
-        </span>
-        <div>
-          <span className="text-xs text-muted-foreground uppercase tracking-wide font-medium mb-1 block">
-            {question.type.replace("-", " ")}
-          </span>
-          <p className="text-sm font-medium leading-relaxed">{question.question}</p>
-        </div>
-      </div>
-      <div className="space-y-2">
-        {question.choices.map((choice) => {
-          const isSelected = selected === choice.label;
-          const isAnswer = choice.label === question.correctAnswer;
-          let style = "border-border text-foreground bg-background hover:border-primary/40";
-          if (showResult && isAnswer) style = "border-border bg-card text-[var(--sage-ink)]";
-          else if (showResult && isSelected && !isAnswer) style = "border-border bg-card text-[var(--rose-ink)]";
-          else if (isSelected) style = "border-primary bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] text-primary";
-
-          return (
-            <button
-              key={choice.label}
-              onClick={() => !showResult && onSelect(choice.label)}
-              disabled={showResult}
-              className={`w-full text-left flex items-start gap-3 px-4 py-3 rounded-xl border text-sm transition-colors ${style}`}
-            >
-              <span className="font-bold shrink-0 mt-0.5">{choice.label}.</span>
-              <span>{choice.text}</span>
-            </button>
-          );
-        })}
-      </div>
-      {showResult && (
-        <button
-          onClick={() => setShowExplanation(!showExplanation)}
-          className="mt-3 flex items-center gap-1.5 text-xs text-primary hover:underline"
-        >
-          {showExplanation ? (
-            <ChevronUp className="w-3.5 h-3.5" />
-          ) : (
-            <ChevronDown className="w-3.5 h-3.5" />
-          )}
-          {showExplanation ? "Hide" : "Show"} Explanation
-        </button>
-      )}
-      {showResult && showExplanation && (
-        <div className="mt-3 bg-muted/50 rounded-xl p-4 text-xs text-muted-foreground leading-relaxed">
-          {question.explanation}
-        </div>
-      )}
     </div>
   );
 }
