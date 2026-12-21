@@ -1,7 +1,7 @@
 import Parser from "rss-parser";
 import { RSS_FEEDS, articleFromRSSItem } from "@/lib/rss";
 import { extractArticleText } from "@/lib/articleText";
-import { archiveArticles, listArchive } from "@/lib/articleArchive";
+import { archiveArticles, listArchive, searchArchive } from "@/lib/articleArchive";
 import type { Article } from "@/types";
 import { wordCount } from "./skills";
 import { fetchPapers, searchPapers, type PaperSummary } from "./pubmed";
@@ -32,6 +32,8 @@ export interface FeedItem {
   url: string;
   date: string;
   summary: string;
+  score?: number; // how well it matches your interests
+  article?: Article; // full article, for articles kept in the Library
 }
 
 function shuffle<T>(xs: T[]): T[] {
@@ -135,7 +137,23 @@ export async function interestFeed(interests: string[]): Promise<FeedItem[]> {
   await archiveArticles(live).catch(() => {});
   const liveIds = new Set(live.map((a) => a.id));
   const articles = [...live, ...archived.filter((a) => !liveIds.has(a.id))];
-  const paperItems: FeedItem[] = papers.map((p) => ({
+  const paperItems: FeedItem[] = papers.map((p) => paperItem(p, words));
+  const articleItems: FeedItem[] = articles
+    .map((a) => ({ a, score: matchesInterests(a, words) }))
+    .filter((x) => x.score >= Math.min(2, words.length))
+    .sort((x, y) => y.score - x.score)
+    .slice(0, 10)
+    .map(({ a, score }) => articleItem(a, score));
+  return [...paperItems, ...articleItems];
+}
+
+function textScore(text: string, words: string[]): number {
+  const hay = text.toLowerCase();
+  return words.filter((w) => new RegExp(`\\b${w}\\b`).test(hay)).length;
+}
+
+function paperItem(p: PaperSummary, words: string[]): FeedItem {
+  return {
     kind: "paper",
     key: `pmid:${p.pmid}`,
     title: p.title,
@@ -143,22 +161,34 @@ export async function interestFeed(interests: string[]): Promise<FeedItem[]> {
     url: p.url,
     date: p.date,
     summary: p.abstract.slice(0, 280),
-  }));
-  const articleItems: FeedItem[] = articles
-    .map((a) => ({ a, score: matchesInterests(a, words) }))
-    .filter((x) => x.score >= Math.min(2, words.length))
-    .sort((x, y) => y.score - x.score)
-    .slice(0, 10)
-    .map(({ a }) => ({
-      kind: "article",
-      key: a.id,
-      title: a.title,
-      source: a.source,
-      url: a.source_url,
-      date: a.published_at,
-      summary: a.excerpt,
-    }));
-  return [...paperItems, ...articleItems];
+    // Title hits count double: a paper about the topic beats one that mentions it.
+    score: textScore(p.title, words) * 2 + textScore(p.abstract, words),
+  };
+}
+
+function articleItem(a: Article, score: number): FeedItem {
+  return {
+    kind: "article",
+    key: a.id,
+    title: a.title,
+    source: a.source,
+    url: a.source_url,
+    date: a.published_at,
+    summary: a.excerpt,
+    score,
+    article: { ...a, content: a.excerpt },
+  };
+}
+
+/** Search everything: kept items are added by the caller; this covers the 2-week archive and all of PubMed. */
+export async function searchEverything(query: string): Promise<FeedItem[]> {
+  const words = keywords([query]);
+  if (words.length === 0) return [];
+  const [papers, articles] = await Promise.all([
+    searchPapers([query], 15, 36500).catch(() => [] as PaperSummary[]),
+    searchArchive(query).catch(() => [] as Article[]),
+  ]);
+  return [...articles.map((a) => articleItem(a, matchesInterests(a, words))), ...papers.map((p) => paperItem(p, words))];
 }
 
 /** A passage on one of the interests: a recent paper abstract or a matching article. */
