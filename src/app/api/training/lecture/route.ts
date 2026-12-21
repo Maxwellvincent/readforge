@@ -1,3 +1,4 @@
+import { extractPdfText } from "@/lib/pdf";
 import { chunkLecture } from "@/lib/training/ai";
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
 
@@ -17,10 +18,7 @@ export async function POST(request: Request) {
     let text = pasted;
     if (!text && file) {
       if (file.name.toLowerCase().endsWith(".pdf")) {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const pdfParse = require("pdf-parse");
-        const data = await pdfParse(Buffer.from(await file.arrayBuffer()));
-        text = String(data.text ?? "");
+        text = await extractPdfText(await file.arrayBuffer());
       } else {
         text = await file.text();
       }
