@@ -1,25 +1,22 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import { useSearchParams } from "next/navigation";
+import { useState, useEffect } from "react";
 import { CheckCircle, ChevronRight, ChevronLeft, Award, BookOpen } from "lucide-react";
 import { GRAMMAR_MODULES } from "@/lib/cambridge/grammar-modules";
 import type { GrammarLesson, GrammarDrill } from "@/types";
-import { Suspense } from "react";
 import Link from "next/link";
 import { cambridgeSkill } from "@/lib/levels/cambridge";
 import { SKILL_BY_ID } from "@/lib/levels/skills";
+import { AdaptivePractice } from "./AdaptivePractice";
 
 const postJSON = (url: string, body: unknown) =>
   fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null);
 
-function GrammarContent() {
-  const params = useSearchParams();
-  const moduleParam = params.get("module");
+export function GrammarModuleClient({ initialModule = 0 }: { initialModule?: number }) {
   const [activeModule, setActiveModule] = useState(
-    moduleParam ? parseInt(moduleParam) - 1 : 0
+    initialModule >= 0 && initialModule < GRAMMAR_MODULES.length ? initialModule : 0
   );
   const [activeLesson, setActiveLesson] = useState(0);
   const [mode, setMode] = useState<"learn" | "drill">("learn");
@@ -70,6 +67,16 @@ function GrammarContent() {
         },
       );
     }
+  }
+
+  function saveSession(correct: number, total: number) {
+    if (!currentLesson || !total) return;
+    const lessonId = currentLesson.id;
+    postJSON("/api/grammar/progress", { moduleId: currentModule.id, lessonId, correct, total }).then(
+      (d: { completed?: boolean } | null) => {
+        if (d?.completed) setDoneLessons((prev) => new Set([...prev, lessonId]));
+      },
+    );
   }
 
   function finishRun() {
@@ -163,7 +170,7 @@ function GrammarContent() {
             </p>
             {skillId && (
               <p className="text-xs text-muted-foreground mt-2">
-                Drill answers here count toward your{" "}
+                Practice here adapts to, and counts toward, your{" "}
                 <Link href="/train/levels" className="text-primary hover:underline">
                   Level Up · {SKILL_BY_ID[skillId].label}
                 </Link>{" "}
@@ -227,7 +234,7 @@ function GrammarContent() {
                   : "border-border text-muted-foreground"
               }`}
             >
-              Drill ({currentDrills.length} questions)
+              {skillId ? "Practice" : `Drill (${currentDrills.length} questions)`}
             </button>
             {score.total > 0 && (
               <span className="ml-auto flex items-center gap-1.5 text-sm text-muted-foreground">
@@ -239,11 +246,32 @@ function GrammarContent() {
 
           {/* LEARN MODE */}
           {mode === "learn" && currentLesson && (
-            <LessonView lesson={currentLesson} />
+            <>
+              <LessonView lesson={currentLesson} />
+              {skillId && (
+                <button
+                  onClick={() => setMode("drill")}
+                  className="mt-6 w-full flex items-center justify-center gap-2 bg-primary text-primary-foreground py-2.5 rounded-xl font-medium text-sm hover:bg-primary/90"
+                >
+                  Practice this <ChevronRight className="w-4 h-4" />
+                </button>
+              )}
+            </>
           )}
 
-          {/* DRILL MODE */}
-          {mode === "drill" && currentDrill && (
+          {/* ADAPTIVE PRACTICE: endless, levels with you, uses your reading */}
+          {mode === "drill" && skillId && currentLesson && (
+            <AdaptivePractice
+              key={currentLesson.id}
+              moduleId={currentModule.id}
+              lesson={currentLesson}
+              skill={skillId}
+              onSessionEnd={saveSession}
+            />
+          )}
+
+          {/* FIXED DRILL (modules without a Level Up skill) */}
+          {mode === "drill" && !skillId && currentDrill && (
             <DrillView
               drill={currentDrill}
               index={drillIndex}
@@ -255,7 +283,7 @@ function GrammarContent() {
             />
           )}
 
-          {mode === "drill" && !currentDrill && (
+          {mode === "drill" && !skillId && !currentDrill && (
             <div className="text-center py-16">
               <CheckCircle className="w-12 h-12 text-[var(--sage-ink)] mx-auto mb-4" />
               <h3 className="text-xl font-bold mb-2">Lesson Complete!</h3>
@@ -426,10 +454,4 @@ function DrillView({
   );
 }
 
-export function GrammarModuleClient() {
-  return (
-    <Suspense>
-      <GrammarContent />
-    </Suspense>
-  );
-}
+
