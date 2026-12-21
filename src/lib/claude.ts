@@ -1,4 +1,4 @@
-import { hasLLM, llm, MODEL, textOf } from "./ai/client";
+import { extractJSON, generate, hasLLM } from "./ai/client";
 import type { CARSQuestion, PassageAnalysis, EssayType } from "@/types";
 import { detectRhetoricalCues, isKeySentence } from "./cambridge/rhetorical-cues";
 import { splitIntoParagraphs, splitIntoSentences, getTopicSentence, getConclusionSentence } from "./cambridge/key-clause";
@@ -33,14 +33,8 @@ async function complete(opts: {
     );
   }
 
-  const response = await llm.messages.create({
-    model: MODEL,
-    max_tokens: opts.maxTokens,
-    system: opts.system,
-    messages: [{ role: "user", content: opts.prompt }],
-  });
-
-  return textOf(response.content);
+  const out = await generate(opts);
+  return out.text || out.thinking;
 }
 
 export async function analyzePassage(text: string): Promise<PassageAnalysis> {
@@ -72,8 +66,7 @@ Return this exact JSON shape:
 
   let parsed: { essayType: EssayType; mainIdea: string; thesisParagraph: string; keyParagraphIdeas: { index: number; keyIdea: string }[] };
   try {
-    const jsonMatch = raw.match(/\{[\s\S]*\}/);
-    parsed = JSON.parse(jsonMatch?.[0] ?? "{}");
+    parsed = extractJSON<typeof parsed>(raw) ?? (() => { throw new Error("no JSON"); })();
   } catch {
     parsed = { essayType: "expository", mainIdea: "", thesisParagraph: paragraphs[0] ?? "", keyParagraphIdeas: [] };
   }
@@ -144,8 +137,7 @@ Respond ONLY with a JSON array, no markdown:
       prompt,
       maxTokens: 4096,
     });
-    const jsonMatch = raw.match(/\[[\s\S]*\]/);
-    return JSON.parse(jsonMatch?.[0] ?? "[]");
+    return asArray(extractJSON<unknown>(raw));
   } catch {
     return [];
   }
@@ -194,11 +186,21 @@ Respond ONLY with a JSON array:
       prompt,
       maxTokens: 3000,
     });
-    const jsonMatch = raw.match(/\[[\s\S]*\]/);
-    return JSON.parse(jsonMatch?.[0] ?? "[]");
+    return asArray(extractJSON<unknown>(raw));
   } catch {
     return [];
   }
 }
 
 export { isKeySentence };
+
+/** Models sometimes wrap a list in an object ({"questions": [...]}); accept both. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function asArray(v: unknown): any[] {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === "object") {
+    const inner = Object.values(v).find(Array.isArray);
+    if (inner) return inner as unknown[];
+  }
+  return [];
+}
