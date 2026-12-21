@@ -6,6 +6,14 @@ import { CheckCircle, ChevronRight, ChevronLeft, Award, BookOpen } from "lucide-
 import { GRAMMAR_MODULES } from "@/lib/cambridge/grammar-modules";
 import type { GrammarLesson, GrammarDrill } from "@/types";
 import { Suspense } from "react";
+import Link from "next/link";
+import { cambridgeSkill } from "@/lib/levels/cambridge";
+import { SKILL_BY_ID } from "@/lib/levels/skills";
+
+const postJSON = (url: string, body: unknown) =>
+  fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
 
 function GrammarContent() {
   const params = useSearchParams();
@@ -20,11 +28,25 @@ function GrammarContent() {
   const [showAnswer, setShowAnswer] = useState(false);
   const [score, setScore] = useState({ correct: 0, total: 0 });
   const [completed, setCompleted] = useState<Set<string>>(new Set());
+  // Lessons finished at 70%+ (saved), and this drill run's tally.
+  const [doneLessons, setDoneLessons] = useState<Set<string>>(new Set());
+  const [run, setRun] = useState({ correct: 0, total: 0 });
+  const [skillNote, setSkillNote] = useState<{ label: string; score: number } | null>(null);
+
+  useEffect(() => {
+    fetch("/api/grammar/progress")
+      .then((r) => (r.ok ? r.json() : { progress: [] }))
+      .then((d: { progress?: { lessonId: string; completed: boolean }[] }) =>
+        setDoneLessons(new Set((d.progress ?? []).filter((p) => p.completed).map((p) => p.lessonId))),
+      )
+      .catch(() => {});
+  }, []);
 
   const currentModule = GRAMMAR_MODULES[activeModule];
   const currentLesson = currentModule?.lessons[activeLesson];
   const currentDrills = currentLesson?.drill ?? [];
   const currentDrill = currentDrills[drillIndex];
+  const skillId = currentModule && currentLesson ? cambridgeSkill(currentModule.id, currentLesson.id) : null;
 
   function handleAnswer(choice: string) {
     if (showAnswer) return;
@@ -38,6 +60,27 @@ function GrammarContent() {
     if (correct) {
       setCompleted((prev) => new Set([...prev, currentDrill.id]));
     }
+    setRun((r) => ({ correct: r.correct + (correct ? 1 : 0), total: r.total + 1 }));
+    // Every drill answer moves the matching Level Up skill.
+    if (skillId) {
+      postJSON("/api/levels", { action: "answer", skill: skillId, correct, stem: currentDrill.question }).then(
+        (st: { score?: number } | null) => {
+          if (typeof st?.score !== "number") return;
+          setSkillNote({ label: SKILL_BY_ID[skillId].label, score: st.score as number });
+        },
+      );
+    }
+  }
+
+  function finishRun() {
+    if (!currentLesson || !run.total) return;
+    const lessonId = currentLesson.id;
+    postJSON("/api/grammar/progress", { moduleId: currentModule.id, lessonId, correct: run.correct, total: run.total }).then(
+      (d: { completed?: boolean } | null) => {
+        if (d?.completed) setDoneLessons((prev) => new Set([...prev, lessonId]));
+      },
+    );
+    setRun({ correct: 0, total: 0 });
   }
 
   function nextDrill() {
@@ -46,6 +89,7 @@ function GrammarContent() {
       setSelected(null);
       setShowAnswer(false);
     } else {
+      finishRun();
       setMode("learn");
       setDrillIndex(0);
       setSelected(null);
@@ -63,8 +107,8 @@ function GrammarContent() {
           </p>
         </div>
         {GRAMMAR_MODULES.map((mod, i) => {
-          const done = completed.size > 0 && mod.lessons.every((l) =>
-            l.drill.every((d) => completed.has(d.id))
+          const done = mod.lessons.every(
+            (l) => doneLessons.has(l.id) || (l.drill.length > 0 && l.drill.every((d) => completed.has(d.id)))
           );
           return (
             <button
@@ -117,6 +161,19 @@ function GrammarContent() {
             <p className="text-muted-foreground text-sm">
               {currentModule.description}
             </p>
+            {skillId && (
+              <p className="text-xs text-muted-foreground mt-2">
+                Drill answers here count toward your{" "}
+                <Link href="/train/levels" className="text-primary hover:underline">
+                  Level Up · {SKILL_BY_ID[skillId].label}
+                </Link>{" "}
+                score
+                {skillNote && skillNote.label === SKILL_BY_ID[skillId].label && (
+                  <span className="ml-1 font-medium text-foreground">({skillNote.score}/100)</span>
+                )}
+                .
+              </p>
+            )}
           </div>
 
           {/* Lesson tabs */}
@@ -159,6 +216,7 @@ function GrammarContent() {
             <button
               onClick={() => {
                 setMode("drill");
+                setRun({ correct: 0, total: 0 });
                 setDrillIndex(0);
                 setSelected(null);
                 setShowAnswer(false);
