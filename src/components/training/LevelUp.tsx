@@ -12,6 +12,7 @@ import {
   LEVEL_SKILLS,
   MASTERED,
   rankFor,
+  gradeFor,
   SKILL_BY_ID,
   type AreaId,
   type LevelSkillId,
@@ -80,9 +81,12 @@ export function LevelUp() {
           </p>
         </Panel>
         <Panel className="p-5">
-          <p className="text-xs text-muted-foreground">Overall score</p>
-          <p className="text-2xl font-bold">{overall}</p>
-          <p className="text-xs text-muted-foreground">average of {started.length} skills started</p>
+          <p className="text-xs text-muted-foreground">Reading grade level</p>
+          <p className="text-2xl font-bold">{started.length ? gradeFor(overall).label : "—"}</p>
+          <p className="text-xs text-muted-foreground">
+            overall {overall}/100 from {started.length} skills
+            {started.length > 0 && gradeFor(overall).next ? ` · ${gradeFor(overall).toNext} to ${gradeFor(overall).next}` : ""}
+          </p>
         </Panel>
         <Panel className="p-5">
           <p className="text-xs text-muted-foreground">Mastered</p>
@@ -111,55 +115,98 @@ export function LevelUp() {
       {!states ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : (
-        AREAS.map((area) => {
-          const skills = LEVEL_SKILLS.filter((s) => s.area === area.id);
-          const placed = skills.some((s) => states[s.id]?.placed);
-          return (
-            <div key={area.id} className="mb-6">
-              <div className="flex items-center justify-between mb-2">
-                <p className="font-semibold">{area.label}</p>
-                {!placed && (
-                  <GhostButton onClick={() => setView({ kind: "placement", area: area.id })}>
-                    <Compass className="w-4 h-4" /> Placement test
-                  </GhostButton>
-                )}
-              </div>
-              <div className="grid sm:grid-cols-2 gap-3">
-                {skills.map((s) => {
-                  const st = states[s.id];
-                  return (
-                    <button
-                      key={s.id}
-                      onClick={() => setView({ kind: "practice", skill: s.id })}
-                      className="text-left bg-card border border-border rounded-2xl p-4 hover:border-orange-400/50 transition-colors"
-                    >
-                      <div className="flex items-center justify-between">
-                        <p className="font-medium">{s.label}</p>
-                        <span className={cn("text-lg font-bold", st.score >= MASTERED ? "text-amber-400" : st.score >= CHALLENGE_ZONE ? "text-orange-400" : "")}>
-                          {st.score >= MASTERED ? "★ 100" : st.score}
-                        </span>
-                      </div>
-                      <p className="text-xs text-muted-foreground mt-0.5">{s.blurb}</p>
-                      <ScoreBar score={st.score} />
-                      <p className="text-xs text-muted-foreground mt-1">
-                        Level {difficultyFor(st.score)} questions · {st.answered} answered
-                        {st.answered > 0 && ` · ${Math.round((st.correct / st.answered) * 100)}% right`}
-                      </p>
-                      {SKILL_MODULES[s.id] && (
-                        <p className="text-xs text-muted-foreground mt-1">
-                          Taught in Cambridge {SKILL_MODULES[s.id]!.map((n) => `Module ${n}`).join(" & ")}
-                        </p>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })
+        <AreaTabs states={states} onPractice={(skill) => setView({ kind: "practice", skill })} onPlace={(area) => setView({ kind: "placement", area })} />
       )}
 
       <RecentReading />
+    </div>
+  );
+}
+
+/** One tab per area, each with its own grade level, so the page never becomes a long scroll. */
+function AreaTabs({
+  states,
+  onPractice,
+  onPlace,
+}: {
+  states: Record<string, SkillState>;
+  onPractice: (skill: LevelSkillId) => void;
+  onPlace: (area: AreaId) => void;
+}) {
+  const [areaId, setAreaId] = useState<AreaId>(AREAS[0].id);
+  const summary = (id: AreaId) => {
+    const skills = LEVEL_SKILLS.filter((s) => s.area === id);
+    const started = skills.map((s) => states[s.id]).filter((st) => st && (st.placed || st.answered > 0));
+    const avg = started.length ? Math.round(started.reduce((a, st) => a + st.score, 0) / started.length) : null;
+    return { skills, avg, placed: skills.some((s) => states[s.id]?.placed) };
+  };
+  const area = AREAS.find((a) => a.id === areaId)!;
+  const { skills, avg, placed } = summary(areaId);
+
+  return (
+    <div className="mb-6">
+      <div className="flex flex-wrap gap-1 border border-border rounded-xl p-1 mb-4 text-sm">
+        {AREAS.map((a) => {
+          const sm = summary(a.id);
+          return (
+            <button
+              key={a.id}
+              onClick={() => setAreaId(a.id)}
+              className={cn("px-3 py-1.5 rounded-lg text-left", areaId === a.id ? "bg-orange-400/15 text-orange-600" : "text-muted-foreground")}
+            >
+              <span className="block">{a.label}</span>
+              <span className="block text-[11px] opacity-80">{sm.avg === null ? "not placed" : `${gradeFor(sm.avg).label} · ${rankFor(sm.avg).name}`}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex items-center justify-between mb-3">
+        <div>
+          <p className="font-semibold">{area.label}</p>
+          <p className="text-xs text-muted-foreground">
+            {avg === null
+              ? "Take the placement test to get a grade level here."
+              : `${gradeFor(avg).label} level (${avg}/100)${gradeFor(avg).next ? ` · ${gradeFor(avg).toNext} points to ${gradeFor(avg).next}` : ""}`}
+          </p>
+        </div>
+        {!placed && (
+          <GhostButton onClick={() => onPlace(area.id)}>
+            <Compass className="w-4 h-4" /> Placement test
+          </GhostButton>
+        )}
+      </div>
+
+      <div className="grid sm:grid-cols-2 gap-3">
+        {skills.map((s) => {
+          const st = states[s.id];
+          return (
+            <button
+              key={s.id}
+              onClick={() => onPractice(s.id)}
+              className="text-left bg-card border border-border rounded-2xl p-4 hover:border-orange-400/50 transition-colors"
+            >
+              <div className="flex items-center justify-between">
+                <p className="font-medium">{s.label}</p>
+                <span className={cn("text-lg font-bold", st.score >= MASTERED ? "text-amber-400" : st.score >= CHALLENGE_ZONE ? "text-orange-400" : "")}>
+                  {st.score >= MASTERED ? "★ 100" : st.score}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground mt-0.5">{s.blurb}</p>
+              <ScoreBar score={st.score} />
+              <p className="text-xs text-muted-foreground mt-1">
+                {gradeFor(st.score).label} · {rankFor(st.score).name} · {st.answered} answered
+                {st.answered > 0 && ` · ${Math.round((st.correct / st.answered) * 100)}% right`}
+              </p>
+              {SKILL_MODULES[s.id] && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  Taught in Cambridge {SKILL_MODULES[s.id]!.map((n) => `Module ${n}`).join(" & ")}
+                </p>
+              )}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

@@ -15,7 +15,9 @@ export type LevelSkillId =
   | "cause_effect"
   | "purpose_tone"
   | "argument"
-  | "vignette_clues";
+  | "vignette_clues"
+  | "figurative_language"
+  | "literary_analysis";
 
 export interface LevelSkill {
   id: LevelSkillId;
@@ -26,12 +28,13 @@ export interface LevelSkill {
   passage: boolean; // questions come with a short passage
 }
 
-export type AreaId = "vocab" | "grammar" | "reading" | "clinical";
+export type AreaId = "vocab" | "grammar" | "reading" | "literature" | "clinical";
 
 export const AREAS: { id: AreaId; label: string }[] = [
   { id: "vocab", label: "Vocabulary" },
   { id: "grammar", label: "Grammar & sentences" },
   { id: "reading", label: "Reading comprehension" },
+  { id: "literature", label: "Literature" },
   { id: "clinical", label: "Clinical reading" },
 ];
 
@@ -50,6 +53,8 @@ export const LEVEL_SKILLS: LevelSkill[] = [
   { id: "purpose_tone", label: "Author's purpose & tone", area: "reading", passage: true, blurb: "Why the author wrote it and how they feel about it.", prompt: "Ask about the author's purpose for the passage or one sentence, or the author's attitude/tone." },
   { id: "argument", label: "Evaluating arguments", area: "reading", passage: true, blurb: "Claims, evidence, assumptions and weaknesses.", prompt: "Ask for the main claim, the evidence for it, an unstated assumption, or what would weaken/strengthen the argument." },
   { id: "vignette_clues", label: "Vignette clue-finding", area: "clinical", passage: true, blurb: "Spot the findings that matter in a clinical stem.", prompt: "The passage is a short clinical vignette (USMLE style). Ask which finding is most important for the diagnosis or next step, or which detail is a distractor. Test reading, not obscure facts." },
+  { id: "figurative_language", label: "Figurative language", area: "literature", passage: false, blurb: "Metaphor, simile, irony, idiom and what they really mean.", prompt: "Give a sentence or short quotation that uses figurative language (metaphor, simile, personification, hyperbole, irony, understatement, idiom, allusion) and ask what it means or which device it is. Harder levels use subtle irony, extended metaphor and allusion." },
+  { id: "literary_analysis", label: "Theme, character & narrator", area: "literature", passage: true, blurb: "Read fiction and essays for theme, motive, point of view and mood.", prompt: "The passage is a short original piece of literary fiction or a personal essay. Ask about its theme, a character's motive or change, the narrator's point of view or reliability, or the mood created. Distractors are surface readings or over-readings." },
 ];
 
 export const SKILL_BY_ID = Object.fromEntries(LEVEL_SKILLS.map((s) => [s.id, s])) as Record<LevelSkillId, LevelSkill>;
@@ -92,7 +97,8 @@ export const RANKS = [
   { min: 40, name: "Chūnin" },
   { min: 60, name: "Jōnin" },
   { min: 80, name: "ANBU" },
-  { min: 95, name: "Kage" },
+  { min: 90, name: "Kage" },
+  { min: 97, name: "Hokage" },
 ];
 
 export function rankFor(score: number) {
@@ -100,4 +106,25 @@ export function rankFor(score: number) {
   for (const x of RANKS) if (score >= x.min) r = x;
   const next = RANKS[RANKS.indexOf(r) + 1];
   return { name: r.name, next: next?.name ?? null, toNext: next ? next.min - score : 0 };
+}
+
+/**
+ * Rough reading-grade equivalent of a 0–100 score, in the spirit of IXL's
+ * grade levels. Question difficulty 1 ≈ middle school, 3 ≈ college, 5 ≈ MCAT/USMLE.
+ */
+export const GRADE_BANDS = [
+  { min: 0, label: "Grade 6" },
+  { min: 15, label: "Grade 8" },
+  { min: 30, label: "Grade 10" },
+  { min: 42, label: "Grade 12" },
+  { min: 55, label: "College" },
+  { min: 72, label: "Graduate" },
+  { min: 88, label: "Professional" },
+];
+
+export function gradeFor(score: number) {
+  let g = GRADE_BANDS[0];
+  for (const b of GRADE_BANDS) if (score >= b.min) g = b;
+  const next = GRADE_BANDS[GRADE_BANDS.indexOf(g) + 1];
+  return { label: g.label, next: next?.label ?? null, toNext: next ? next.min - score : 0 };
 }

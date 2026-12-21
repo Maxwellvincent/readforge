@@ -15,9 +15,11 @@ import {
   type WordCategory,
 } from "@/lib/vocab/shared";
 import { cn } from "@/lib/utils";
+import { RootsDeck } from "./RootsDeck";
+import { WordPacks } from "./WordPacks";
 import { api, ErrorBox, GhostButton, PageHeader, Panel, PrimaryButton, ScorePill, TextArea } from "./shared";
 
-type Tab = "review" | "add" | "words";
+type Tab = "review" | "add" | "words" | "roots" | "packs";
 
 function isDue(w: WordEntry, now: number) {
   return !w.mastered && new Date(w.dueAt).getTime() <= now;
@@ -78,6 +80,8 @@ export function WordBank() {
             ["review", `Review${due.length ? ` (${due.length})` : ""}`],
             ["add", "Add a word"],
             ["words", "My words"],
+            ["roots", "Roots"],
+            ["packs", "Word packs"],
           ] as [Tab, string][]
         ).map(([t, label]) => (
           <button
@@ -104,6 +108,10 @@ export function WordBank() {
             }}
           />
         </Panel>
+      ) : tab === "roots" ? (
+        <RootsDeck />
+      ) : tab === "packs" ? (
+        <WordPacks words={words} onChange={load} />
       ) : (
         <WordList words={words} onChange={load} />
       )}
@@ -145,11 +153,13 @@ export function AddWordForm({
   initialWord = "",
   context = "",
   source = "",
+  autoLookUp = false,
   onSaved,
 }: {
   initialWord?: string;
   context?: string;
   source?: string;
+  autoLookUp?: boolean;
   onSaved?: (w: WordEntry) => void;
 }) {
   const [word, setWord] = useState(initialWord);
@@ -173,6 +183,15 @@ export function AddWordForm({
     }
   }
 
+  // Opened from a word pack: look it up straight away.
+  const looked = useRef(false);
+  useEffect(() => {
+    if (!autoLookUp || looked.current || !initialWord) return;
+    looked.current = true;
+    void lookUp();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoLookUp, initialWord]);
+
   async function save() {
     if (!info) return;
     setLoading(true);
@@ -194,7 +213,7 @@ export function AddWordForm({
 
   return (
     <div className="space-y-4">
-      {saved && <p className="text-sm text-emerald-500">Saved “{saved}”. First quiz tomorrow.</p>}
+      {saved && <p className="text-sm text-emerald-500">Saved “{saved}”. First quiz tomorrow, and its roots joined your Roots deck.</p>}
       <div className="flex gap-2">
         <input
           value={word}
