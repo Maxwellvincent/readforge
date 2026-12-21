@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Radar, Newspaper, CheckCircle2, XCircle, MinusCircle, AlertTriangle } from "lucide-react";
+import { Radar, Newspaper, Sparkles, CheckCircle2, XCircle, MinusCircle, AlertTriangle } from "lucide-react";
 import { DIAGNOSTIC_PASSAGES, type DiagnosticPassage } from "@/lib/training/passages";
 import type { RecallGrade } from "@/lib/training/ai";
 import { wordCount, wpm, confidenceToPercent } from "@/lib/training/skills";
@@ -42,13 +42,13 @@ export function ScouterDiagnostic() {
   const reading = useStopwatch(phase === "read");
   const [fetching, setFetching] = useState(false);
 
-  async function startFresh() {
+  async function startFresh(body: { mode?: "fresh" | "interests"; item?: unknown }) {
     setFetching(true);
     setError(null);
     try {
       const seen: string[] = JSON.parse(localStorage.getItem("scouter-seen") ?? "[]");
-      const p = await api<DiagnosticPassage>("/api/training/passage", { exclude: seen });
-      localStorage.setItem("scouter-seen", JSON.stringify([...seen, p.id.replace(/^article:/, "")].slice(-200)));
+      const p = await api<DiagnosticPassage>("/api/training/passage", { ...body, exclude: seen });
+      localStorage.setItem("scouter-seen", JSON.stringify([...seen, p.id].slice(-300)));
       start(p);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't get a fresh passage");
@@ -56,6 +56,17 @@ export function ScouterDiagnostic() {
       setFetching(false);
     }
   }
+
+  // "Train on this" from the interest feed hands over one item.
+  useEffect(() => {
+    const raw = sessionStorage.getItem("scouter-item");
+    if (!raw) return;
+    sessionStorage.removeItem("scouter-item");
+    // Reads a one-shot hand-off from sessionStorage (external), then loads it.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    startFresh({ item: JSON.parse(raw) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function start(p: DiagnosticPassage) {
     setPassage(p);
@@ -110,7 +121,7 @@ export function ScouterDiagnostic() {
       const words = wordCount(passage.text);
       await api("/api/training/save", {
         mode: "diagnostic",
-        domain: "nonmedical",
+        domain: passage.domain ?? "nonmedical",
         title: `Scouter: ${passage.title}`,
         data: { passageId: passage.id, source: passage.source ?? null, passageText: passage.text, freeAnswer, cuedAnswers, mcq, difficulty, free, cued },
         attempts: [
@@ -152,18 +163,34 @@ export function ScouterDiagnostic() {
             These are non-medical on purpose, so the score measures reading, not what you already know. No notes. Read at your natural pace.
           </p>
           <button
-            onClick={startFresh}
+            onClick={() => startFresh({ mode: "fresh" })}
             disabled={fetching}
             className="w-full text-left bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-5 hover:border-emerald-500/60 transition-colors disabled:opacity-60"
           >
             <p className="font-semibold flex items-center gap-2">
               <Newspaper className="w-4 h-4 text-emerald-400" />
-              {fetching ? "Cutting a fresh passage…" : "Fresh article passage"}
+              Fresh article passage
             </p>
             <p className="text-sm text-muted-foreground">
               A new ~220-word excerpt every time from your Library feeds (The Atlantic, Aeon, Nautilus, Scientific American…). Never the same passage twice.
             </p>
           </button>
+          <button
+            onClick={() => startFresh({ mode: "interests" })}
+            disabled={fetching}
+            className="w-full text-left bg-sky-500/10 border border-sky-500/30 rounded-2xl p-5 hover:border-sky-500/60 transition-colors disabled:opacity-60"
+          >
+            <p className="font-semibold flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-sky-400" /> From my interests
+            </p>
+            <p className="text-sm text-muted-foreground">
+              A recent research abstract or article on your topics. Counted as medical, so it doesn&apos;t mix with the control score.
+            </p>
+          </button>
+          <Link href="/train/interests" className="inline-block text-sm text-sky-400 hover:underline">
+            Edit interests and see what&apos;s new →
+          </Link>
+          {fetching && <p className="text-sm text-muted-foreground">Building your passage and questions (10–30 seconds)…</p>}
           <ErrorBox message={error} />
           <p className="text-xs uppercase tracking-wider text-muted-foreground pt-2">Built-in passages</p>
           {DIAGNOSTIC_PASSAGES.map((p) => (

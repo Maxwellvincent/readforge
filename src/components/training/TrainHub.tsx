@@ -122,6 +122,17 @@ export function TrainHub() {
       </div>
 
       <Link
+        href="/train/interests"
+        className="flex items-center justify-between bg-sky-500/10 border border-sky-500/20 rounded-2xl px-6 py-4 hover:opacity-90 mb-3"
+      >
+        <div>
+          <p className="font-semibold">My Interests</p>
+          <p className="text-sm text-muted-foreground">New research and articles on your topics. Train on any of them.</p>
+        </div>
+        <ArrowRight className="w-5 h-5 text-sky-500" />
+      </Link>
+
+      <Link
         href="/train/power"
         className="flex items-center justify-between bg-primary/10 border border-primary/20 rounded-2xl px-6 py-4 hover:opacity-90"
       >

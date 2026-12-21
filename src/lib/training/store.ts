@@ -223,3 +223,16 @@ export async function saveSession(
   await batch.commit();
   return sessionRef.id;
 }
+
+// ── Reading interests (users/{uid}.readingInterests) ──
+export async function getInterests(uid: string): Promise<string[]> {
+  const snap = await userRef(uid).get();
+  const v = snap.data()?.readingInterests;
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
+export async function setInterests(uid: string, interests: string[]): Promise<string[]> {
+  const clean = [...new Set(interests.map((i) => i.trim()).filter(Boolean))].slice(0, 12).map((i) => i.slice(0, 80));
+  await userRef(uid).set({ readingInterests: clean }, { merge: true });
+  return clean;
+}

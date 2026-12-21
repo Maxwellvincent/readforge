@@ -25,6 +25,7 @@ export interface DiagnosticPassage {
   id: string;
   title: string;
   source?: { name: string; url: string }; // set for fresh article passages
+  domain?: "medical" | "nonmedical"; // built-in passages are non-medical
   text: string;
   ideaUnits: IdeaUnit[];
   chains: string[]; // correct causal pathways, written A → B → C
