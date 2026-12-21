@@ -5,9 +5,12 @@ import { splitIntoParagraphs, splitIntoSentences, getTopicSentence, getConclusio
 import { calculateFleschScore, fleschToLevel } from "./utils";
 import { bridgeComplete } from "./llmBridge";
 
+// The SDK reads ANTHROPIC_BASE_URL from env on its own, so pointing this at an
+// Anthropic-wire-compatible endpoint (e.g. https://api.moonshot.ai/anthropic) is
+// purely an env change — ANTHROPIC_BASE_URL + ANTHROPIC_MODEL, no code edit.
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
-const MODEL = "claude-sonnet-4-6";
+const MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-4-6";
 
 /**
  * One completion, local-first.
