@@ -12,3 +12,31 @@ export function quizKind(reviews: number, hasCloze: boolean): QuizKind {
   return k === "cloze" && !hasCloze ? "use" : k;
 }
 
+
+// Categories keep a growing Word Bank browsable: medical words by body system, the rest by theme.
+export type WordCategory = "medical" | "general";
+export const MEDICAL_TOPICS = [
+  "Cardiovascular",
+  "Respiratory",
+  "Gastrointestinal",
+  "Renal & urinary",
+  "Neurology",
+  "Psychiatry & behavior",
+  "Musculoskeletal",
+  "Endocrine",
+  "Reproductive",
+  "Hematology & oncology",
+  "Immunology & infection",
+  "Dermatology",
+  "Pharmacology",
+  "Anatomy & general",
+] as const;
+export const GENERAL_TOPICS = ["Emotion & character", "Thought & argument", "Science & technology", "Society & law", "Everyday & other"] as const;
+
+export function cleanCategory(category: unknown, topic: unknown): { category: WordCategory; topic: string } {
+  const cat: WordCategory = category === "medical" ? "medical" : "general";
+  const list: readonly string[] = cat === "medical" ? MEDICAL_TOPICS : GENERAL_TOPICS;
+  const t = String(topic ?? "").toLowerCase();
+  const hit = list.find((x) => x.toLowerCase() === t) ?? list.find((x) => t && x.toLowerCase().includes(t.split(/[ &]/)[0]));
+  return { category: cat, topic: hit ?? list[list.length - 1] };
+}

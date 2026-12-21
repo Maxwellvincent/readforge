@@ -1,4 +1,8 @@
 import { askJSON } from "@/lib/training/ai";
+import { cleanCategory, GENERAL_TOPICS, MEDICAL_TOPICS, type WordCategory } from "./shared";
+
+const TOPIC_RULE = `"category": "medical" for clinical, anatomical, pharmacological or disease terms; otherwise "general".
+"topic": for medical words one of: ${MEDICAL_TOPICS.join(", ")}. For general words one of: ${GENERAL_TOPICS.join(", ")}.`;
 
 export interface WordInfo {
   word: string; // dictionary form
@@ -8,6 +12,8 @@ export interface WordInfo {
   etymology: string;
   example: string;
   clozes: string[]; // new sentences with the word replaced by ____
+  category?: WordCategory;
+  topic?: string; // body system (medical) or theme (general)
 }
 
 export async function defineWord(word: string, context?: string): Promise<WordInfo> {
@@ -24,8 +30,11 @@ Return:
   "roots": [{ "part": "<prefix/root/suffix, e.g. hepat->", "meaning": "<meaning>", "origin": "Greek | Latin | ..." }],
   "etymology": "<one short line: how the parts combine into today's meaning>",
   "example": "<one natural example sentence>",
-  "clozes": ["<two NEW sentences that use the word, with the word replaced by ____>"]
+  "clozes": ["<two NEW sentences that use the word, with the word replaced by ____>"],
+  "category": "medical | general",
+  "topic": "<see below>"
 }
+${TOPIC_RULE}
 Always break the word into its Greek or Latin parts when it has them (especially medical terms: prefixes, roots, combining forms, suffixes), and name each part's origin. Use an empty roots array only when the word has no useful classical parts.`;
   const info = await askJSON<WordInfo>(prompt, 800);
   return {
@@ -36,7 +45,26 @@ Always break the word into its Greek or Latin parts when it has them (especially
     etymology: info.etymology ?? "",
     example: info.example ?? "",
     clozes: (Array.isArray(info.clozes) ? info.clozes : []).filter((c) => c.includes("____")).slice(0, 3),
+    ...cleanCategory(info.category, info.topic),
   };
+}
+
+/** Sort words saved before categories existed, in one call. */
+export async function categorizeWords(
+  items: { id: string; word: string; definition: string }[],
+): Promise<Record<string, { category: WordCategory; topic: string }>> {
+  if (!items.length) return {};
+  const prompt = `Categorize each word from a medical student's vocabulary bank.
+${TOPIC_RULE}
+
+WORDS:
+${items.map((w) => `${w.id} | ${w.word} | ${w.definition.slice(0, 120)}`).join("\n")}
+
+Return: { "<id>": { "category": "...", "topic": "..." }, ... } with every id above.`;
+  const out = await askJSON<Record<string, { category?: string; topic?: string }>>(prompt, 60 + items.length * 40);
+  const result: Record<string, { category: WordCategory; topic: string }> = {};
+  for (const w of items) if (out[w.id]) result[w.id] = cleanCategory(out[w.id].category, out[w.id].topic);
+  return result;
 }
 
 export interface WordGrade {

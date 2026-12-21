@@ -1,5 +1,5 @@
-import { defineWord } from "@/lib/vocab/ai";
-import { deleteWord, listWords, relearn, saveWord, updateMeaning } from "@/lib/vocab/store";
+import { categorizeWords, defineWord } from "@/lib/vocab/ai";
+import { deleteWord, listWords, relearn, saveWord, setCategories, updateMeaning } from "@/lib/vocab/store";
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
 
 export const dynamic = "force-dynamic";
@@ -35,6 +35,18 @@ export async function POST(request: Request) {
     }
     if (body.action === "meaning") {
       await updateMeaning(user.uid, body.id, String(body.myMeaning ?? ""));
+      return Response.json({ ok: true });
+    }
+    // Words saved before categories existed get sorted in batches of 40.
+    if (body.action === "categorize") {
+      const todo = (await listWords(user.uid)).filter((w) => !w.category).slice(0, 40);
+      const cats = await categorizeWords(todo.map((w) => ({ id: w.id, word: w.word, definition: w.definition })));
+      if (Object.keys(cats).length) await setCategories(user.uid, cats);
+      return Response.json({ categorized: Object.keys(cats).length });
+    }
+    // Move a word to another category/topic by hand.
+    if (body.action === "category") {
+      await setCategories(user.uid, { [String(body.id)]: { category: body.category, topic: body.topic } });
       return Response.json({ ok: true });
     }
     if (body.action === "relearn") {
