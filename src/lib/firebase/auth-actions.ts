@@ -75,6 +75,17 @@ export async function signInWithProvider(kind: "google" | "apple"): Promise<bool
     return true;
   } catch (err) {
     const code = (err as { code?: string }).code ?? "";
+    const message = err instanceof Error ? err.message : String(err);
+    // Browser storage dropped out under the popup (WebKit IndexedDB):
+    // a full-page redirect doesn't background the page, so it gets through.
+    const storageFailed =
+      /database|indexeddb|storage/i.test(message) ||
+      code === "auth/web-storage-unsupported" ||
+      code === "auth/internal-error";
+    if (storageFailed) {
+      await signInWithRedirect(auth, provider);
+      return false;
+    }
     const popupUnavailable =
       code === "auth/popup-blocked" ||
       code === "auth/popup-closed-by-user" ||

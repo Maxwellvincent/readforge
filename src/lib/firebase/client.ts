@@ -1,5 +1,12 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
-import { getAuth, type Auth } from "firebase/auth";
+import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
+  getAuth,
+  initializeAuth,
+  type Auth,
+} from "firebase/auth";
 import { getFirestore, type Firestore } from "firebase/firestore";
 
 const config = {
@@ -15,8 +22,27 @@ export function getFirebaseApp(): FirebaseApp {
   return getApps().length ? getApp() : initializeApp(config);
 }
 
+let auth: Auth | null = null;
+
+/**
+ * Login state lives in localStorage, not IndexedDB. The real session is the
+ * httpOnly cookie, so this is only scratch space for the OAuth hand-off, and
+ * IndexedDB can fail mid-sign-in ("The database connection is closing") when
+ * the page is backgrounded behind the Google popup, notably in Safari/WebKit.
+ */
 export function getFirebaseAuth(): Auth {
-  return getAuth(getFirebaseApp());
+  if (auth) return auth;
+  const app = getFirebaseApp();
+  try {
+    auth = initializeAuth(app, {
+      persistence: [browserLocalPersistence, browserSessionPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    // Already initialised (e.g. hot reload): reuse it.
+    auth = getAuth(app);
+  }
+  return auth;
 }
 
 export function getDb(): Firestore {
