@@ -5,6 +5,7 @@ import { archiveArticles, listArchive, searchArchive } from "@/lib/articleArchiv
 import type { Article } from "@/types";
 import { wordCount } from "./skills";
 import { fetchPapers, searchPapers, type PaperSummary } from "./pubmed";
+import { fetchScholar, searchScholar, type ScholarPaper } from "./openalex";
 
 const parser = new Parser({
   customFields: { item: [["content:encoded", "content:encoded"]] },
@@ -34,6 +35,14 @@ export interface FeedItem {
   summary: string;
   score?: number; // how well it matches your interests
   article?: Article; // full article, for articles kept in the Library
+  citations?: number; // papers: times cited (OpenAlex)
+  recentCitations?: number; // papers: cited this year + last year
+}
+
+export interface InterestTopic {
+  interest: string;
+  items: FeedItem[];
+  source: "openalex" | "pubmed";
 }
 
 function shuffle<T>(xs: T[]): T[] {
@@ -125,28 +134,6 @@ function paperToSource(p: PaperSummary): SourceText | null {
   return { key: `pmid:${p.pmid}`, title: p.title, text, source: { name: p.journal || "PubMed", url: p.url }, domain: "medical" };
 }
 
-/** Latest papers and articles that match the interests, newest first. */
-export async function interestFeed(interests: string[]): Promise<FeedItem[]> {
-  if (interests.length === 0) return [];
-  const words = keywords(interests);
-  const [papers, live, archived] = await Promise.all([
-    searchPapers(interests, 12).catch(() => [] as PaperSummary[]),
-    feedArticles(RSS_FEEDS, 20).catch(() => [] as Article[]),
-    listArchive({ limit: 1000 }).catch(() => [] as Article[]),
-  ]);
-  await archiveArticles(live).catch(() => {});
-  const liveIds = new Set(live.map((a) => a.id));
-  const articles = [...live, ...archived.filter((a) => !liveIds.has(a.id))];
-  const paperItems: FeedItem[] = papers.map((p) => paperItem(p, words));
-  const articleItems: FeedItem[] = articles
-    .map((a) => ({ a, score: matchesInterests(a, words) }))
-    .filter((x) => x.score >= Math.min(2, words.length))
-    .sort((x, y) => y.score - x.score)
-    .slice(0, 10)
-    .map(({ a, score }) => articleItem(a, score));
-  return [...paperItems, ...articleItems];
-}
-
 function textScore(text: string, words: string[]): number {
   const hay = text.toLowerCase();
   return words.filter((w) => new RegExp(`\\b${w}\\b`).test(hay)).length;
@@ -180,6 +167,69 @@ function articleItem(a: Article, score: number): FeedItem {
   };
 }
 
+function scholarItem(p: ScholarPaper, words: string[]): FeedItem {
+  const pmid = p.url.match(/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)/)?.[1];
+  return {
+    kind: "paper",
+    key: pmid ? `pmid:${pmid}` : `oa:${p.id}`,
+    title: p.title,
+    source: p.journal || "Research",
+    url: p.url,
+    date: p.date,
+    summary: p.abstract.slice(0, 280),
+    score: textScore(p.title, words) * 2 + textScore(p.abstract, words) + Math.log10(1 + p.citations),
+    citations: p.citations,
+    recentCitations: p.recentCitations,
+  };
+}
+
+/** Article must carry most of the interest's words, so broad feeds don't leak in. */
+function articleFits(a: Article, words: string[]): number {
+  const hits = matchesInterests(a, words);
+  const need = words.length <= 2 ? words.length : words.length - 1;
+  return hits >= need ? hits : 0;
+}
+
+/**
+ * One topic per interest: papers from the last 7 years (OpenAlex, with
+ * citation counts; PubMed if OpenAlex is down) plus matching Library articles.
+ * The page sorts and filters these itself.
+ */
+export async function interestTopics(interests: string[]): Promise<InterestTopic[]> {
+  if (interests.length === 0) return [];
+  const [live, archived] = await Promise.all([
+    feedArticles(RSS_FEEDS, 20).catch(() => [] as Article[]),
+    listArchive({ limit: 1000 }).catch(() => [] as Article[]),
+  ]);
+  await archiveArticles(live).catch(() => {});
+  const liveIds = new Set(live.map((a) => a.id));
+  const articles = [...live, ...archived.filter((a) => !liveIds.has(a.id))];
+
+  return Promise.all(
+    interests.map(async (interest): Promise<InterestTopic> => {
+      const words = keywords([interest]);
+      let source: InterestTopic["source"] = "openalex";
+      let papers: FeedItem[] = [];
+      try {
+        papers = (await searchScholar(interest, { years: 7, perPage: 50 })).map((p) => scholarItem(p, words));
+      } catch (err) {
+        console.error("OpenAlex failed, using PubMed:", err);
+      }
+      if (papers.length === 0) {
+        source = "pubmed";
+        papers = (await searchPapers([interest], 20).catch(() => [] as PaperSummary[])).map((p) => paperItem(p, words));
+      }
+      const arts = articles
+        .map((a) => ({ a, score: articleFits(a, words) }))
+        .filter((x) => x.score > 0)
+        .sort((x, y) => y.score - x.score)
+        .slice(0, 15)
+        .map(({ a, score }) => articleItem(a, score));
+      return { interest, items: [...papers, ...arts], source };
+    }),
+  );
+}
+
 /** Search everything: kept items are added by the caller; this covers the 2-week archive and all of PubMed. */
 export async function searchEverything(query: string): Promise<FeedItem[]> {
   const words = keywords([query]);
@@ -206,6 +256,12 @@ export async function pickInterestPassage(interests: string[], exclude: string[]
 
 /** A passage from one specific feed item (the "Train on this" button). */
 export async function passageFromItem(item: Pick<FeedItem, "kind" | "key" | "title" | "source" | "url">): Promise<SourceText | null> {
+  if (item.kind === "paper" && item.key.startsWith("oa:")) {
+    const w = await fetchScholar(item.key.slice(3)).catch(() => null);
+    if (!w) return null;
+    const text = excerpt(w.abstract) ?? (wordCount(w.abstract) >= 120 ? w.abstract : null);
+    return text ? { key: item.key, title: w.title, text, source: { name: w.journal || "Research", url: w.url }, domain: "medical" } : null;
+  }
   if (item.kind === "paper") {
     const [p] = await fetchPapers([item.key.replace(/^pmid:/, "")]);
     return p ? paperToSource(p) : null;

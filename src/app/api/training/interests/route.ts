@@ -1,4 +1,4 @@
-import { interestFeed, searchEverything } from "@/lib/training/fresh";
+import { interestTopics, searchEverything } from "@/lib/training/fresh";
 import { keepTop, listKept } from "@/lib/training/keepers";
 import { getInterests, setInterests } from "@/lib/training/store";
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
@@ -25,10 +25,12 @@ export async function GET(request: Request) {
 
     const interests = await getInterests(user.uid);
     const withFeed = params.get("feed") !== "0";
-    const items = withFeed ? await interestFeed(interests) : [];
+    // One tab per interest; the page sorts (popular / most cited / newest) and filters by years.
+    const topics = withFeed ? await interestTopics(interests) : [];
+    const items = topics.flatMap((t) => t.items);
     if (items.length) await keepTop(user.uid, items).catch((err) => console.error("Keep failed:", err));
     const kept = await listKept(user.uid).catch(() => []);
-    return Response.json({ interests, items, kept });
+    return Response.json({ interests, topics, kept });
   } catch (err) {
     return serverError(err, "Interests error");
   }

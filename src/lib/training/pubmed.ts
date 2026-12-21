@@ -54,6 +54,33 @@ function tag(xml: string, name: string): string {
   return m ? decode(m[1]) : "";
 }
 
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/**
+ * ISO date the paper actually came out. Prefers the electronic date: the
+ * journal issue date (PubDate) is often months ahead, which showed papers as
+ * "Dec 2027". Never returns a future date.
+ */
+function paperDate(a: string): string {
+  const pick = (xml: string) => {
+    const y = Number(tag(xml, "Year"));
+    if (!y) return null;
+    const mRaw = tag(xml, "Month").toLowerCase();
+    const m = Number(mRaw) || MONTHS.indexOf(mRaw.slice(0, 3)) + 1 || 1;
+    const d = Number(tag(xml, "Day")) || 1;
+    return new Date(Date.UTC(y, m - 1, d));
+  };
+  const today = new Date();
+  const candidates = [
+    a.match(/<ArticleDate[^>]*>([\s\S]*?)<\/ArticleDate>/)?.[1],
+    a.match(/<PubMedPubDate PubStatus="pubmed">([\s\S]*?)<\/PubMedPubDate>/)?.[1],
+    a.match(/<PubDate>([\s\S]*?)<\/PubDate>/)?.[1],
+  ]
+    .map((x) => (x ? pick(x) : null))
+    .filter((d): d is Date => !!d && d <= today);
+  return (candidates[0] ?? today).toISOString().slice(0, 10);
+}
+
 export function parsePubmedXml(xml: string): PaperSummary[] {
   const articles = [...xml.matchAll(/<PubmedArticle>([\s\S]*?)<\/PubmedArticle>/g)].map((m) => m[1]);
   return articles
@@ -67,15 +94,13 @@ export function parsePubmedXml(xml: string): PaperSummary[] {
           return label ? `${label[0]}${label.slice(1).toLowerCase()}: ${text}` : text;
         })
         .join("\n\n");
-      const pubDate = a.match(/<PubDate>([\s\S]*?)<\/PubDate>/)?.[1] ?? "";
-      const year = tag(pubDate, "Year") || tag(pubDate, "MedlineDate");
-      const month = tag(pubDate, "Month");
+      const date = paperDate(a);
       const journalXml = a.match(/<Journal>([\s\S]*?)<\/Journal>/)?.[1] ?? "";
       return {
         pmid,
         title: tag(a, "ArticleTitle"),
         journal: tag(journalXml, "Title"),
-        date: `${month} ${year}`.trim(),
+        date,
         abstract,
         url: `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`,
       };
