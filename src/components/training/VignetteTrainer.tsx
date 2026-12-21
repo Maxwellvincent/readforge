@@ -374,6 +374,13 @@ function BlockSummary({ results }: { results: VignetteResult[] }) {
 
   return (
     <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        This block moved your{" "}
+        <Link href="/train/levels" className="text-primary hover:underline">
+          Level Up · Step 1 vignettes
+        </Link>{" "}
+        scores: question first, clue-finding, one-line summary and pace (right in 90 seconds or less).
+      </p>
       <div className="grid grid-cols-3 gap-3">
         <Panel className="p-4"><p className="text-xs text-muted-foreground">Accuracy</p><p className="text-2xl font-bold">{acc}%</p></Panel>
         <Panel className="p-4"><p className="text-xs text-muted-foreground">Avg time</p><p className="text-2xl font-bold">{fmt(avgTime)}</p></Panel>

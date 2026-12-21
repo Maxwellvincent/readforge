@@ -90,10 +90,25 @@ async function snapshot(uid: string) {
     .doc(uid)
     .collection("levelHistory")
     .doc(day)
-    .set({ day, overall, scores: Object.fromEntries(started.map((s) => [s.skill, s.score])) });
+    .set({
+      day,
+      overall,
+      scores: Object.fromEntries(started.map((s) => [s.skill, s.score])),
+      // Running answer totals, so a weekly report can tell "practised but stuck" from "not practised".
+      answered: Object.fromEntries(started.map((s) => [s.skill, s.answered])),
+      correct: Object.fromEntries(started.map((s) => [s.skill, s.correct])),
+    });
+}
+
+export interface HistoryDay {
+  day: string;
+  overall: number;
+  scores: Record<string, number>;
+  answered?: Record<string, number>;
+  correct?: Record<string, number>;
 }
 
 export async function getHistory(uid: string, days = 120) {
   const snap = await adminDb().collection("users").doc(uid).collection("levelHistory").orderBy("day", "desc").limit(days).get();
-  return snap.docs.map((d) => d.data() as { day: string; overall: number; scores: Record<string, number> }).reverse();
+  return snap.docs.map((d) => d.data() as HistoryDay).reverse();
 }
