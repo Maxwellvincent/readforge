@@ -1,6 +1,7 @@
 import Parser from "rss-parser";
 import { RSS_FEEDS, articleFromRSSItem } from "@/lib/rss";
 import { extractArticleText } from "@/lib/articleText";
+import { archiveArticles, listArchive } from "@/lib/articleArchive";
 import type { Article } from "@/types";
 import { wordCount } from "./skills";
 import { fetchPapers, searchPapers, type PaperSummary } from "./pubmed";
@@ -126,10 +127,14 @@ function paperToSource(p: PaperSummary): SourceText | null {
 export async function interestFeed(interests: string[]): Promise<FeedItem[]> {
   if (interests.length === 0) return [];
   const words = keywords(interests);
-  const [papers, articles] = await Promise.all([
+  const [papers, live, archived] = await Promise.all([
     searchPapers(interests, 12).catch(() => [] as PaperSummary[]),
     feedArticles(RSS_FEEDS, 20).catch(() => [] as Article[]),
+    listArchive({ limit: 1000 }).catch(() => [] as Article[]),
   ]);
+  await archiveArticles(live).catch(() => {});
+  const liveIds = new Set(live.map((a) => a.id));
+  const articles = [...live, ...archived.filter((a) => !liveIds.has(a.id))];
   const paperItems: FeedItem[] = papers.map((p) => ({
     kind: "paper",
     key: `pmid:${p.pmid}`,
