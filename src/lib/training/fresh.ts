@@ -211,7 +211,15 @@ export async function interestTopics(interests: string[]): Promise<InterestTopic
       let source: InterestTopic["source"] = "openalex";
       let papers: FeedItem[] = [];
       try {
-        papers = (await searchScholar(interest, { years: 7, perPage: 50 })).map((p) => scholarItem(p, words));
+        // Most relevant over 7 years, plus the newest from the past year so "Newest" has fresh papers.
+        const [best, fresh] = await Promise.all([
+          searchScholar(interest, { years: 7, perPage: 50 }),
+          searchScholar(interest, { years: 1, perPage: 50, newest: true }).catch(() => []),
+        ]);
+        const seen = new Set<string>();
+        papers = [...best, ...fresh]
+          .filter((p) => !seen.has(p.id) && !!seen.add(p.id))
+          .map((p) => scholarItem(p, words));
       } catch (err) {
         console.error("OpenAlex failed, using PubMed:", err);
       }

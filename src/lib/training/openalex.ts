@@ -18,6 +18,28 @@ export interface ScholarPaper {
  * "artificial intelligence and interventional radiology" → every concept must
  * appear: "artificial intelligence" AND "interventional radiology".
  */
+function concepts(interest: string): string[] {
+  return interest
+    .toLowerCase()
+    .split(/\s+(?:and|&|\+)\s+|,|;/)
+    .map((p) => p.replace(/["()]/g, "").trim())
+    .filter(Boolean);
+}
+
+/**
+ * OpenAlex also matches full text, so a paper can mention a concept once in
+ * passing. Keep only papers whose title or abstract carries every concept
+ * (each word by its first 5 letters, so "radiologists" counts for "radiology";
+ * "AI" counts for "artificial intelligence").
+ */
+export function aboutAll(p: Pick<ScholarPaper, "title" | "abstract">, interest: string): boolean {
+  const hay = `${p.title} ${p.abstract}`.toLowerCase();
+  return concepts(interest).every((c) => {
+    if (c === "artificial intelligence" && /\b(ai|machine learning|deep learning|llms?|large language models?)\b/.test(hay)) return true;
+    return c.split(/\s+/).every((w) => hay.includes(w.slice(0, Math.max(4, Math.min(5, w.length)))));
+  });
+}
+
 export function toQuery(interest: string): string {
   const parts = interest
     .toLowerCase()
@@ -69,8 +91,11 @@ export function toPaper(w: RawWork, today = new Date()): ScholarPaper | null {
   };
 }
 
-/** Papers on one interest from the last `years` years, most relevant first. */
-export async function searchScholar(interest: string, opts: { years?: number; perPage?: number } = {}): Promise<ScholarPaper[]> {
+/** Papers on one interest from the last `years` years, most relevant (or newest) first. */
+export async function searchScholar(
+  interest: string,
+  opts: { years?: number; perPage?: number; newest?: boolean } = {},
+): Promise<ScholarPaper[]> {
   const years = opts.years ?? 7;
   const today = new Date();
   const from = new Date(today);
@@ -86,7 +111,7 @@ export async function searchScholar(interest: string, opts: { years?: number; pe
       "type:article|review",
     ].join(","),
   );
-  url.searchParams.set("sort", "relevance_score:desc");
+  url.searchParams.set("sort", opts.newest ? "publication_date:desc" : "relevance_score:desc");
   url.searchParams.set("per_page", String(opts.perPage ?? 50));
   url.searchParams.set(
     "select",
@@ -96,7 +121,9 @@ export async function searchScholar(interest: string, opts: { years?: number; pe
   const res = await fetch(url, { signal: AbortSignal.timeout(10000), headers: { "User-Agent": "readforge" } });
   if (!res.ok) throw new Error(`OpenAlex ${res.status}`);
   const data = (await res.json()) as { results?: RawWork[] };
-  return (data.results ?? []).map((w) => toPaper(w, today)).filter((p): p is ScholarPaper => !!p && p.abstract.length > 80);
+  return (data.results ?? [])
+    .map((w) => toPaper(w, today))
+    .filter((p): p is ScholarPaper => !!p && p.abstract.length > 80 && aboutAll(p, interest));
 }
 
 /** One work by OpenAlex id (for "Train on this" on a paper with no PubMed id). */
