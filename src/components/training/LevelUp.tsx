@@ -17,6 +17,8 @@ import {
   type LevelSkillId,
 } from "@/lib/levels/skills";
 import { cn } from "@/lib/utils";
+import Link from "next/link";
+import { SKILL_MODULES } from "@/lib/levels/cambridge";
 import { api, ErrorBox, GhostButton, PageHeader, Panel, PrimaryButton } from "./shared";
 
 type History = { day: string; overall: number; scores: Record<string, number> }[];
@@ -143,6 +145,11 @@ export function LevelUp() {
                         Level {difficultyFor(st.score)} questions · {st.answered} answered
                         {st.answered > 0 && ` · ${Math.round((st.correct / st.answered) * 100)}% right`}
                       </p>
+                      {SKILL_MODULES[s.id] && (
+                        <p className="text-xs text-muted-foreground mt-1">
+                          Taught in Cambridge {SKILL_MODULES[s.id]!.map((n) => `Module ${n}`).join(" & ")}
+                        </p>
+                      )}
                     </button>
                   );
                 })}
@@ -211,6 +218,25 @@ function RecentReading() {
         </ul>
       )}
     </Panel>
+  );
+}
+
+/** Where this skill is taught: the Cambridge lessons whose drills also feed it. */
+function StudyLinks({ skill }: { skill: LevelSkillId }) {
+  const mods = SKILL_MODULES[skill];
+  if (!mods) return null;
+  return (
+    <p className="text-xs mt-1">
+      Study it:{" "}
+      {mods.map((n, i) => (
+        <span key={n}>
+          {i > 0 && " · "}
+          <Link href={`/grammar?module=${n}`} className="text-primary hover:underline">
+            Cambridge Module {n}
+          </Link>
+        </span>
+      ))}
+    </p>
   );
 }
 
@@ -331,6 +357,7 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
         <div>
           <h1 className="text-2xl font-bold">{def.label}</h1>
           <p className="text-sm text-muted-foreground">{def.blurb}</p>
+          <StudyLinks skill={skill} />
         </div>
         <div className="text-right">
           <p className="text-xs text-muted-foreground">Score</p>
