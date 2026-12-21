@@ -225,14 +225,20 @@ export async function saveSession(
 }
 
 // ── Reading interests (users/{uid}.readingInterests) ──
+// Kept off the profile doc: Firestore rules only allow a fixed set of
+// profile fields, so an extra field there would block the app's own profile saves.
+function interestsRef(uid: string) {
+  return userRef(uid).collection("trainingMeta").doc("interests");
+}
+
 export async function getInterests(uid: string): Promise<string[]> {
-  const snap = await userRef(uid).get();
-  const v = snap.data()?.readingInterests;
+  const snap = await interestsRef(uid).get();
+  const v = snap.data()?.interests;
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 }
 
 export async function setInterests(uid: string, interests: string[]): Promise<string[]> {
   const clean = [...new Set(interests.map((i) => i.trim()).filter(Boolean))].slice(0, 12).map((i) => i.slice(0, 80));
-  await userRef(uid).set({ readingInterests: clean }, { merge: true });
+  await interestsRef(uid).set({ interests: clean, updatedAt: new Date().toISOString() });
   return clean;
 }
