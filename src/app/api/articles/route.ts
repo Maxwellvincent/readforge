@@ -3,7 +3,7 @@ import { getSessionUser } from "@/lib/firebase/session";
 import Parser from "rss-parser";
 import { RSS_FEEDS, articleFromRSSItem } from "@/lib/rss";
 import type { Article } from "@/types";
-import { archiveArticles, listArchive } from "@/lib/articleArchive";
+import { archiveArticles, listArchive, readableOnly, verifyPending } from "@/lib/articleArchive";
 import { listKept } from "@/lib/training/keepers";
 
 const parser = new Parser({
@@ -52,6 +52,8 @@ export async function GET(request: Request) {
   let archived: Article[] = [];
   try {
     await archiveArticles(live);
+    // Check a few unverified articles each visit (bounded so the page stays fast).
+    await Promise.race([verifyPending(6).catch(() => {}), new Promise((r) => setTimeout(r, 8000))]);
     archived = await listArchive({ limit: Math.max(limit, 300), source: source ?? undefined });
   } catch (err) {
     console.error("Article archive unavailable:", err);
@@ -67,7 +69,11 @@ export async function GET(request: Request) {
     .map((k) => k.article)
     .filter((a): a is Article => !!a && !seen.has(a.id) && !older.some((o) => o.id === a.id))
     .filter((a) => !source || a.source === source);
-  let articles: Article[] = [...live, ...older, ...keptArticles];
+  // Readability comes from the archive (live items were just written there).
+  const status = new Map(archived.map((a) => [a.id, a.readable]));
+  const withStatus = live.map((a) => ({ ...a, readable: status.has(a.id) ? status.get(a.id) : a.readable }));
+  // Hide articles whose publisher blocks full text, so the Library only offers what you can read.
+  let articles: Article[] = readableOnly([...withStatus, ...older, ...keptArticles]);
 
   // Filter
   if (level) articles = articles.filter((a) => a.reading_level === level);

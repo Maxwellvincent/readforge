@@ -1,5 +1,6 @@
 import { adminDb } from "@/lib/firebase/admin";
 import type { Article } from "@/types";
+import { extractArticleText } from "@/lib/articleText";
 
 // Every article the feeds show is kept in the public `articles` collection
 // (server-written only, see firestore.rules) for RETENTION_DAYS after it was
@@ -27,13 +28,21 @@ export async function archiveArticles(articles: Article[]): Promise<void> {
   const now = new Date().toISOString();
   // Firestore batches hold at most 500 writes.
   for (let i = 0; i < articles.length; i += 400) {
+    const slice = articles.slice(i, i + 400);
+    const refs = slice.map((a) => db.collection(COLLECTION).doc(a.id));
+    // Articles already checked keep their status; new (or pre-check) ones get one.
+    const checked = new Set((await db.getAll(...refs)).filter((d) => d.exists && d.get("readable") !== undefined).map((d) => d.id));
     const batch = db.batch();
-    for (const a of articles.slice(i, i + 400)) {
+    slice.forEach((a, j) => {
       // Feeds give RFC 822 dates; store ISO so ordering by date works.
       const t = Date.parse(a.published_at);
       const published_at = Number.isNaN(t) ? now : new Date(t).toISOString();
-      batch.set(db.collection(COLLECTION).doc(a.id), { ...a, published_at, archived_at: now }, { merge: true });
-    }
+      const data: Record<string, unknown> = { ...a, published_at, archived_at: now };
+      delete data.readable;
+      // A feed that carries the whole text is readable; others get checked.
+      if (!checked.has(a.id)) data.readable = wordCount(a.content) >= 300 ? true : null;
+      batch.set(refs[j], data, { merge: true });
+    });
     await batch.commit();
   }
   await pruneArchive().catch((err) => console.error("Archive prune failed:", err));
@@ -61,4 +70,56 @@ export async function searchArchive(query: string, limit = 30): Promise<Article[
   if (words.length === 0) return [];
   const all = await listArchive({ limit: 1000 });
   return all.filter((a) => words.every((w) => `${a.title} ${a.excerpt} ${a.source}`.toLowerCase().includes(w))).slice(0, limit);
+}
+
+function wordCount(t: string) {
+  return (t ?? "").split(/\s+/).filter(Boolean).length;
+}
+
+/** Remember whether a publisher let us fetch the full text. */
+export async function markReadable(url: string, ok: boolean): Promise<void> {
+  const db = adminDb();
+  const snap = await db.collection(COLLECTION).where("source_url", "==", url).limit(5).get();
+  if (snap.empty) return;
+  const batch = db.batch();
+  snap.docs.forEach((d) => batch.update(d.ref, { readable: ok }));
+  await batch.commit();
+}
+
+/** Check a few unchecked articles: can their full text actually be fetched? */
+export async function verifyPending(max = 6): Promise<void> {
+  const snap = await adminDb().collection(COLLECTION).where("readable", "==", null).limit(max).get();
+  await Promise.all(
+    snap.docs.map(async (d) => {
+      const a = d.data() as Article;
+      let ok = false;
+      try {
+        ok = (await extractArticleText(a.source_url, 6000)).wordCount >= 300;
+      } catch {
+        ok = false;
+      }
+      await d.ref.update({ readable: ok });
+    })
+  );
+}
+
+/**
+ * Sources whose articles keep failing (e.g. a publisher that blocks servers):
+ * at least 3 checked, none readable. Their unchecked articles are hidden too.
+ */
+export function blockedSources(articles: Article[]): Set<string> {
+  const stats = new Map<string, { ok: number; bad: number }>();
+  for (const a of articles) {
+    const s = stats.get(a.source) ?? { ok: 0, bad: 0 };
+    if (a.readable === true) s.ok++;
+    if (a.readable === false) s.bad++;
+    stats.set(a.source, s);
+  }
+  return new Set([...stats].filter(([, s]) => s.bad >= 3 && s.ok === 0).map(([k]) => k));
+}
+
+/** Only articles you can actually read in the app. */
+export function readableOnly(articles: Article[]): Article[] {
+  const blocked = blockedSources(articles);
+  return articles.filter((a) => a.readable !== false && !(a.readable == null && blocked.has(a.source)));
 }

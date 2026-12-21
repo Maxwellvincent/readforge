@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ArticleFetchError, extractArticleText } from "@/lib/articleText";
+import { markReadable } from "@/lib/articleArchive";
 
 export const dynamic = "force-dynamic";
 
@@ -10,8 +11,12 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    return NextResponse.json(await extractArticleText(url));
+    const result = await extractArticleText(url);
+    markReadable(url, result.wordCount >= 300).catch(() => {});
+    return NextResponse.json(result);
   } catch (err) {
+    // Remember it so the Library stops offering this article.
+    markReadable(url, false).catch(() => {});
     if (err instanceof ArticleFetchError) {
       return NextResponse.json(
         { error: err.message, ...(err.blocked ? { blocked: true } : {}) },
