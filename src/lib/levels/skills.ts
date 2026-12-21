@@ -16,6 +16,9 @@ export type LevelSkillId =
   | "purpose_tone"
   | "argument"
   | "vignette_clues"
+  | "vignette_question"
+  | "vignette_compress"
+  | "vignette_pace"
   | "figurative_language"
   | "literary_analysis";
 
@@ -35,7 +38,7 @@ export const AREAS: { id: AreaId; label: string }[] = [
   { id: "grammar", label: "Grammar & sentences" },
   { id: "reading", label: "Reading comprehension" },
   { id: "literature", label: "Literature" },
-  { id: "clinical", label: "Clinical reading" },
+  { id: "clinical", label: "Step 1 vignettes" },
 ];
 
 export const LEVEL_SKILLS: LevelSkill[] = [
@@ -53,6 +56,9 @@ export const LEVEL_SKILLS: LevelSkill[] = [
   { id: "purpose_tone", label: "Author's purpose & tone", area: "reading", passage: true, blurb: "Why the author wrote it and how they feel about it.", prompt: "Ask about the author's purpose for the passage or one sentence, or the author's attitude/tone." },
   { id: "argument", label: "Evaluating arguments", area: "reading", passage: true, blurb: "Claims, evidence, assumptions and weaknesses.", prompt: "Ask for the main claim, the evidence for it, an unstated assumption, or what would weaken/strengthen the argument." },
   { id: "vignette_clues", label: "Vignette clue-finding", area: "clinical", passage: true, blurb: "Spot the findings that matter in a clinical stem.", prompt: "The passage is a short clinical vignette (USMLE style). Ask which finding is most important for the diagnosis or next step, or which detail is a distractor. Test reading, not obscure facts." },
+  { id: "vignette_question", label: "Question first", area: "clinical", passage: true, blurb: "Know what the lead-in wants before you read the stem.", prompt: "The passage is a USMLE Step 1 style vignette ending in a lead-in question. Ask what the lead-in is really asking the student to identify (e.g. the mechanism, the next step, the most likely diagnosis, the drug's adverse effect, the location of the lesion). Distractors are tasks the stem tempts you toward but the lead-in doesn't ask." },
+  { id: "vignette_compress", label: "One-line summary", area: "clinical", passage: true, blurb: "Squeeze a long stem into the one sentence that matters.", prompt: "The passage is a USMLE Step 1 style vignette. Ask which one-sentence summary best captures the case (age/sex, key findings, tempo). Distractors drop a key finding, include an irrelevant one, or get the timeline wrong." },
+  { id: "vignette_pace", label: "Step 1 pace", area: "clinical", passage: true, blurb: "Read and answer a full stem at exam pace (about 90 seconds).", prompt: "The passage is a complete USMLE Step 1 style vignette with a lead-in. Ask the lead-in as a normal exam question. Test careful reading of the stem rather than obscure facts; distractors match a misread or skipped detail." },
   { id: "figurative_language", label: "Figurative language", area: "literature", passage: false, blurb: "Metaphor, simile, irony, idiom and what they really mean.", prompt: "Give a sentence or short quotation that uses figurative language (metaphor, simile, personification, hyperbole, irony, understatement, idiom, allusion) and ask what it means or which device it is. Harder levels use subtle irony, extended metaphor and allusion." },
   { id: "literary_analysis", label: "Theme, character & narrator", area: "literature", passage: true, blurb: "Read fiction and essays for theme, motive, point of view and mood.", prompt: "The passage is a short original piece of literary fiction or a personal essay. Ask about its theme, a character's motive or change, the narrator's point of view or reliability, or the mood created. Distractors are surface readings or over-readings." },
 ];

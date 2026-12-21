@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Award, CheckCircle2, ChevronRight, Compass, Flame, TrendingUp, XCircle } from "lucide-react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { LevelQuestion } from "@/lib/levels/ai";
-import type { SkillState } from "@/lib/levels/store";
+import type { HistoryDay, SkillState } from "@/lib/levels/store";
 import {
   AREAS,
   CHALLENGE_ZONE,
@@ -22,7 +22,7 @@ import Link from "next/link";
 import { SKILL_MODULES } from "@/lib/levels/cambridge";
 import { api, ErrorBox, GhostButton, PageHeader, Panel, PrimaryButton } from "./shared";
 
-type History = { day: string; overall: number; scores: Record<string, number> }[];
+type History = HistoryDay[];
 type View = { kind: "home" } | { kind: "practice"; skill: LevelSkillId } | { kind: "placement"; area: AreaId };
 
 export function LevelUp() {
@@ -112,6 +112,8 @@ export function LevelUp() {
         </Panel>
       )}
 
+      {states && history.length > 0 && <WeeklyReport history={history} states={states} onPractice={(skill) => setView({ kind: "practice", skill })} />}
+
       {!states ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : (
@@ -119,6 +121,103 @@ export function LevelUp() {
       )}
 
       <RecentReading />
+    </div>
+  );
+}
+
+/** Last 7 days against the week before: what climbed, what's stuck, what you haven't touched. */
+function WeeklyReport({
+  history,
+  states,
+  onPractice,
+}: {
+  history: History;
+  states: Record<string, SkillState>;
+  onPractice: (skill: LevelSkillId) => void;
+}) {
+  const last = history[history.length - 1];
+  const cutoff = new Date(new Date(last.day).getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
+  const earlier = history.filter((h) => h.day <= cutoff);
+  const base = earlier.length ? earlier[earlier.length - 1] : history[0];
+  const sinceStart = !earlier.length;
+
+  const rows = LEVEL_SKILLS.map((s) => {
+    const st = states[s.id];
+    if (!st || !(st.placed || st.answered > 0)) return null;
+    const then = base.scores[s.id] ?? 0;
+    const answered = base.answered ? st.answered - (base.answered[s.id] ?? 0) : null;
+    const right = base.correct ? st.correct - (base.correct[s.id] ?? 0) : null;
+    return { skill: s, now: st.score, delta: st.score - then, answered, accuracy: answered && right !== null ? right / answered : null };
+  }).filter((r): r is NonNullable<typeof r> => !!r);
+
+  const moved = rows.filter((r) => r.delta > 0).sort((a, b) => b.delta - a.delta).slice(0, 4);
+  const stuck = rows
+    .filter((r) => r.delta < 0 || (r.answered !== null && r.answered >= 5 && (r.delta <= 1 || (r.accuracy ?? 1) < 0.6)))
+    .sort((a, b) => a.delta - b.delta)
+    .slice(0, 4);
+  const idle = rows.filter((r) => r.delta === 0 && (r.answered === null || r.answered === 0) && !stuck.includes(r));
+  const overallThen = base.overall;
+  const overallNow = last.overall;
+
+  return (
+    <Panel className="mb-6">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+        <p className="font-semibold">{sinceStart ? "Since you started" : "This week"}</p>
+        <p className="text-sm text-muted-foreground">
+          Overall {overallThen} → <span className="font-semibold text-foreground">{overallNow}</span> ({overallNow - overallThen >= 0 ? "+" : ""}
+          {overallNow - overallThen}) · {gradeFor(overallThen).label}
+          {gradeFor(overallNow).label !== gradeFor(overallThen).label ? ` → ${gradeFor(overallNow).label}` : ""} ·{" "}
+          {rankFor(overallNow).name}
+        </p>
+      </div>
+      <div className="grid sm:grid-cols-3 gap-3 text-sm">
+        <ReportColumn title="Climbing" empty="Nothing moved up yet. One practice round is enough to start.">
+          {moved.map((r) => (
+            <li key={r.skill.id} className="flex justify-between gap-2">
+              <span>{r.skill.label}</span>
+              <span className="text-emerald-600 font-medium">+{r.delta}</span>
+            </li>
+          ))}
+        </ReportColumn>
+        <ReportColumn title="Stuck or slipping" empty="Nothing stuck. Keep the streak going.">
+          {stuck.map((r) => (
+            <li key={r.skill.id}>
+              <button onClick={() => onPractice(r.skill.id)} className="w-full text-left hover:underline">
+                <span className="flex justify-between gap-2">
+                  <span>{r.skill.label}</span>
+                  <span className={r.delta < 0 ? "text-rose-600 font-medium" : "text-muted-foreground"}>
+                    {r.delta > 0 ? "+" : ""}
+                    {r.delta}
+                  </span>
+                </span>
+                <span className="block text-[11px] text-muted-foreground">
+                  {r.answered ? `${r.answered} answered, ${Math.round((r.accuracy ?? 0) * 100)}% right` : "dropped"}
+                  {SKILL_MODULES[r.skill.id] ? ` · review Cambridge Module ${SKILL_MODULES[r.skill.id]![0]}` : ""}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ReportColumn>
+        <ReportColumn title="Not touched" empty="You trained every skill you've started.">
+          {idle.slice(0, 5).map((r) => (
+            <li key={r.skill.id}>
+              <button onClick={() => onPractice(r.skill.id)} className="hover:underline text-left">
+                {r.skill.label}
+              </button>
+            </li>
+          ))}
+          {idle.length > 5 && <li className="text-xs text-muted-foreground">+{idle.length - 5} more</li>}
+        </ReportColumn>
+      </div>
+    </Panel>
+  );
+}
+
+function ReportColumn({ title, empty, children }: { title: string; empty: string; children: React.ReactNode[] }) {
+  return (
+    <div className="rounded-xl border border-border p-3">
+      <p className="text-xs uppercase tracking-wide text-muted-foreground mb-2">{title}</p>
+      {children.flat().filter(Boolean).length ? <ul className="space-y-1.5">{children}</ul> : <p className="text-xs text-muted-foreground">{empty}</p>}
     </div>
   );
 }
