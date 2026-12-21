@@ -105,6 +105,9 @@ users/{uid}/carsSessions/{autoId}
 users/{uid}/skillScores/{encodedId}
 users/{uid}/bookmarks/{articleId}      articleData snapshot; deterministic id = idempotent toggle
 users/{uid}/documents/{autoId}         uploads, written server-side by /api/upload
+users/{uid}/trainingSessions/{autoId}  /train session: mode, domain, title, data (JSON string)
+users/{uid}/skillAttempts/{autoId}     one scored attempt: skill, score 0-100, hintsUsed, confidence, errorTags
+users/{uid}/recallItems/{autoId}       24h recall: sourceText, ideaUnits, dueAt, completedAt
 articles/{articleId}                   public read cache, server-only write
 ```
 
@@ -138,7 +141,8 @@ Supabase RLS allowed the same and the only person a forged WPM fools is you.
 
 All of these require a valid session cookie and return 401 without one:
 `/api/upload`, `/api/analyze`, `/api/questions`, `/api/cars`, `/api/readwise`,
-`/api/goodreads`, `/api/articles`, `/api/integrations/readwise`.
+`/api/goodreads`, `/api/articles`, `/api/integrations/readwise`,
+`/api/training/{ai,lecture,profile,recall,save}`.
 
 `/api/auth/session` (POST/DELETE) is the session endpoint itself.
 `/api/fetch-article`, `/api/gutenberg`, and `/api/openlibrary` remain
@@ -207,7 +211,26 @@ somewhere deeper with an opaque SDK message.
 
 `/` landing · `/login` · `/signup` · `/onboarding` baseline assessment ·
 `/dashboard` · `/library` + `/library/[id]` reader · `/speed` RSVP trainer ·
-`/grammar` · `/cars` + `/cars/session` · `/profile`
+`/grammar` · `/cars` + `/cars/session` · `/profile` · `/train` (see below)
+
+## Comprehension Training (`/train`)
+
+Daily skill training, scored separately from medical knowledge.
+
+| Route | What it trains |
+| --- | --- |
+| `/train` | Today's plan and the 4-week pilot focus |
+| `/train/diagnostic` | Scouter: one non-medical passage, then free recall → cued recall → multiple choice. The gaps show whether the leak is comprehension, retrieval or organisation. Catches causal chain errors. |
+| `/train/lecture` | Lecture Ladder: upload a lecture PDF, cold-read a section, then climb 7 levels (literal → word meaning → relationships → mechanism → inference → transfer → closed-book reconstruction). Hints fade as each skill improves. |
+| `/train/vignette` | Vignette Speed: question first, tag the lines that matter, compress to one sentence, answer, against the clock. Tracks endurance across the block. |
+| `/train/recall` | 24h Recall: sections and passages come back a day later to rebuild from memory. |
+| `/train/power` | Power Level dashboard computed only from `skillAttempts`. |
+
+Training data is written only by the `/api/training/*` routes through the Admin
+SDK (`src/lib/training/store.ts`); rules give the owner read-only access so
+scores can't be edited from the browser. No composite indexes are needed.
+
+Error tags: K knowledge, C concept, M mechanism (right pieces, wrong chain), R reading.
 
 ## Scripts
 

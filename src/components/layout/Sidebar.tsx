@@ -11,6 +11,8 @@ import {
   Layers,
   Target,
   User,
+  Flame,
+  Gauge,
   LogOut,
 } from "lucide-react";
 import { signOut as firebaseSignOut } from "@/lib/firebase/auth-actions";
@@ -19,6 +21,8 @@ import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/train", label: "Training Grounds", icon: Flame },
+  { href: "/train/power", label: "Power Level", icon: Gauge },
   { href: "/library", label: "Article Library", icon: Library },
   { href: "/speed", label: "Speed Trainer", icon: Zap },
   { href: "/grammar", label: "Grammar", icon: Layers },
@@ -48,7 +52,11 @@ export function Sidebar() {
       {/* Nav */}
       <nav className="flex-1 py-4 px-3 space-y-0.5 overflow-y-auto">
         {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
-          const active = pathname === href || pathname.startsWith(href + "/");
+          const matches = (h: string) => pathname === h || pathname.startsWith(h + "/");
+          // Highlight only the most specific match (/train vs /train/power).
+          const active =
+            matches(href) &&
+            !NAV_ITEMS.some((o) => o.href.length > href.length && o.href.startsWith(href) && matches(o.href));
           return (
             <Link
               key={href}

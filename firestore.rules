@@ -64,6 +64,12 @@ service cloud.firestore {
       match /skillScores/{id}     { allow read, write: if isOwner(uid); }
       match /bookmarks/{id}       { allow read, write: if isOwner(uid); }
 
+      // Comprehension training: written by /api/training/* via the Admin SDK so
+      // scores can't be edited from the browser.
+      match /trainingSessions/{id} { allow read: if isOwner(uid); allow write: if false; }
+      match /skillAttempts/{id}    { allow read: if isOwner(uid); allow write: if false; }
+      match /recallItems/{id}      { allow read: if isOwner(uid); allow write: if false; }
+
       // Uploads are written by /api/upload via the Admin SDK.
       match /documents/{id} {
         allow read: if isOwner(uid);

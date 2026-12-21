@@ -1,0 +1,225 @@
+// Server-only Firestore access for comprehension training.
+//
+// Layout (all under the owner, written only through the Admin SDK):
+//   users/{uid}/trainingSessions/{id}
+//   users/{uid}/skillAttempts/{id}   ← every Power Level number comes from here
+//   users/{uid}/recallItems/{id}
+//
+// Rows are returned in the snake_case shape the training UI already uses.
+import { Timestamp } from "firebase-admin/firestore";
+import { adminDb } from "@/lib/firebase/admin";
+import type { AttemptRow } from "./stats";
+
+function userRef(uid: string) {
+  return adminDb().collection("users").doc(uid);
+}
+
+function iso(value: unknown): string | null {
+  if (!value) return null;
+  if (value instanceof Timestamp) return value.toDate().toISOString();
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === "string") return value;
+  return null;
+}
+
+function toAttempt(d: FirebaseFirestore.DocumentData): AttemptRow {
+  return {
+    skill: d.skill,
+    mode: d.mode,
+    domain: d.domain ?? "nonmedical",
+    score: d.score ?? 0,
+    hints_used: d.hintsUsed ?? 0,
+    confidence: d.confidence ?? null,
+    rereads: d.rereads ?? null,
+    seconds: d.seconds ?? null,
+    words: d.words ?? null,
+    error_tags: d.errorTags ?? [],
+    created_at: iso(d.createdAt) ?? new Date(0).toISOString(),
+  };
+}
+
+/** Scored attempts, oldest first. `limit` keeps the most recent N. */
+export async function listAttempts(uid: string, limit: number): Promise<AttemptRow[]> {
+  const snap = await userRef(uid)
+    .collection("skillAttempts")
+    .orderBy("createdAt", "desc")
+    .limit(limit)
+    .get();
+  return snap.docs.map((d) => toAttempt(d.data())).reverse();
+}
+
+export async function firstSessionStart(uid: string): Promise<string | null> {
+  const snap = await userRef(uid)
+    .collection("trainingSessions")
+    .orderBy("startedAt", "asc")
+    .limit(1)
+    .get();
+  return snap.empty ? null : iso(snap.docs[0].data().startedAt);
+}
+
+export interface RecallSummary {
+  id: string;
+  title: string;
+  prompt: string;
+  domain: string;
+  due_at: string;
+  created_at: string;
+}
+
+/**
+ * Open recall items whose due time has passed, soonest first.
+ * The "not completed" filter runs in memory so no composite index is needed;
+ * a user only ever has a handful of due items.
+ */
+export async function listDueRecall(uid: string, limit = 20): Promise<RecallSummary[]> {
+  const snap = await userRef(uid)
+    .collection("recallItems")
+    .where("dueAt", "<=", Timestamp.now())
+    .orderBy("dueAt", "asc")
+    .limit(500)
+    .get();
+  return snap.docs
+    .filter((d) => !d.data().completedAt)
+    .slice(0, limit)
+    .map((d) => {
+      const x = d.data();
+      return {
+        id: d.id,
+        title: x.title,
+        prompt: x.prompt,
+        domain: x.domain ?? "nonmedical",
+        due_at: iso(x.dueAt) ?? "",
+        created_at: iso(x.createdAt) ?? "",
+      };
+    });
+}
+
+export async function getRecallItem(uid: string, id: string) {
+  if (typeof id !== "string" || !id || id.includes("/")) return null;
+  const snap = await userRef(uid).collection("recallItems").doc(id).get();
+  if (!snap.exists) return null;
+  const x = snap.data() ?? {};
+  return {
+    id: snap.id,
+    sessionId: (x.sessionId as string) ?? null,
+    domain: (x.domain as string) ?? "nonmedical",
+    sourceText: x.sourceText as string,
+    ideaUnits: x.ideaUnits as unknown,
+  };
+}
+
+export interface AttemptIn {
+  skill: string;
+  score: number;
+  hints_used?: number;
+  confidence?: number | null;
+  rereads?: number | null;
+  seconds?: number | null;
+  words?: number | null;
+  error_tags?: string[];
+}
+
+function attemptDoc(
+  a: AttemptIn,
+  ctx: { mode: string; domain: string; sessionId: string | null }
+) {
+  return {
+    sessionId: ctx.sessionId,
+    mode: ctx.mode,
+    domain: ctx.domain,
+    skill: a.skill,
+    score: Math.max(0, Math.min(100, Math.round(Number(a.score) || 0))),
+    hintsUsed: a.hints_used ?? 0,
+    confidence: a.confidence ?? null,
+    rereads: a.rereads ?? null,
+    seconds: a.seconds ?? null,
+    words: a.words ?? null,
+    errorTags: a.error_tags ?? [],
+    createdAt: Timestamp.now(),
+  };
+}
+
+/** Mark a recall item done and record its delayed-recall attempt, atomically. */
+export async function completeRecall(
+  uid: string,
+  item: { id: string; sessionId: string | null; domain: string },
+  score: number,
+  seconds: number | null,
+  errorTags: string[]
+) {
+  const ref = userRef(uid);
+  const batch = adminDb().batch();
+  batch.update(ref.collection("recallItems").doc(item.id), {
+    completedAt: Timestamp.now(),
+    score,
+  });
+  batch.set(
+    ref.collection("skillAttempts").doc(),
+    attemptDoc(
+      { skill: "delayed_recall", score, hints_used: 0, seconds, error_tags: errorTags },
+      { mode: "recall", domain: item.domain, sessionId: item.sessionId }
+    )
+  );
+  await batch.commit();
+}
+
+export interface RecallIn {
+  title: string;
+  prompt: string;
+  source_text: string;
+  idea_units: unknown;
+  due_in_hours?: number;
+}
+
+/** Save a finished session with its attempts and next-day recall items. */
+export async function saveSession(
+  uid: string,
+  body: {
+    mode: string;
+    domain: string;
+    title?: string;
+    data?: unknown;
+    attempts?: AttemptIn[];
+    recallItems?: RecallIn[];
+  }
+): Promise<string> {
+  const ref = userRef(uid);
+  const batch = adminDb().batch();
+  const now = Timestamp.now();
+  const sessionRef = ref.collection("trainingSessions").doc();
+
+  batch.set(sessionRef, {
+    mode: body.mode,
+    domain: body.domain,
+    title: body.title ?? null,
+    // Firestore rejects `undefined` and deeply nested arrays; store as JSON.
+    data: body.data === undefined ? null : JSON.stringify(body.data),
+    startedAt: now,
+    completedAt: now,
+  });
+
+  for (const a of body.attempts ?? []) {
+    batch.set(
+      ref.collection("skillAttempts").doc(),
+      attemptDoc(a, { mode: body.mode, domain: body.domain, sessionId: sessionRef.id })
+    );
+  }
+
+  for (const r of body.recallItems ?? []) {
+    batch.set(ref.collection("recallItems").doc(), {
+      sessionId: sessionRef.id,
+      domain: body.domain,
+      title: r.title,
+      prompt: r.prompt,
+      sourceText: r.source_text,
+      ideaUnits: r.idea_units,
+      dueAt: Timestamp.fromMillis(Date.now() + (r.due_in_hours ?? 24) * 3600_000),
+      completedAt: null,
+      score: null,
+      createdAt: now,
+    });
+  }
+
+  await batch.commit();
+  return sessionRef.id;
+}

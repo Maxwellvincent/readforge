@@ -26,6 +26,7 @@ const APP_PREFIXES = [
   "/grammar",
   "/speed",
   "/cars",
+  "/train",
   "/profile",
   "/onboarding",
 ];
