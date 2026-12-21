@@ -40,6 +40,8 @@ export interface Article {
   essay_type: EssayType;
   image_url?: string;
   cached_at: string;
+  /** Full text can be fetched (true), is blocked (false), or not checked yet (null). */
+  readable?: boolean | null;
 }
 
 export interface RhetoricalCue {
