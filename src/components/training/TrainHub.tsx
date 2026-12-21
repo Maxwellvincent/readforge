@@ -122,6 +122,17 @@ export function TrainHub() {
       </div>
 
       <Link
+        href="/train/words"
+        className="flex items-center justify-between bg-violet-500/10 border border-violet-500/20 rounded-2xl px-6 py-4 hover:opacity-90 mb-3"
+      >
+        <div>
+          <p className="font-semibold">Word Bank</p>
+          <p className="text-sm text-muted-foreground">Your words, their Greek and Latin roots, and FSRS reviews until you own them.</p>
+        </div>
+        <ArrowRight className="w-5 h-5 text-violet-500" />
+      </Link>
+
+      <Link
         href="/train/interests"
         className="flex items-center justify-between bg-sky-500/10 border border-sky-500/20 rounded-2xl px-6 py-4 hover:opacity-90 mb-3"
       >

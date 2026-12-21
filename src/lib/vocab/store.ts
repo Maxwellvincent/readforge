@@ -1,0 +1,89 @@
+// Word Bank storage: users/{uid}/words/{id}, written only through the Admin SDK.
+import { adminDb } from "@/lib/firebase/admin";
+import { encodeDocId } from "@/lib/db/ids";
+import type { WordInfo } from "./ai";
+import { newProgress, review, type Grade, type WordProgress } from "./schedule";
+
+export interface WordEntry extends WordInfo, WordProgress {
+  id: string;
+  myMeaning: string;
+  context: string;
+  source: string;
+  createdAt: string;
+}
+
+function words(uid: string) {
+  return adminDb().collection("users").doc(uid).collection("words");
+}
+
+export function wordId(word: string) {
+  return encodeDocId(word.trim().toLowerCase());
+}
+
+export async function listWords(uid: string): Promise<WordEntry[]> {
+  const snap = await words(uid).orderBy("createdAt", "desc").limit(1000).get();
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WordEntry, "id">) }));
+}
+
+export async function getWord(uid: string, id: string): Promise<WordEntry | null> {
+  const d = await words(uid).doc(id).get();
+  return d.exists ? ({ id: d.id, ...(d.data() as Omit<WordEntry, "id">) } as WordEntry) : null;
+}
+
+export async function saveWord(
+  uid: string,
+  entry: WordInfo & { myMeaning: string; context?: string; source?: string }
+): Promise<WordEntry> {
+  const id = wordId(entry.word);
+  const existing = await getWord(uid, id);
+  const now = new Date().toISOString();
+  const data: Omit<WordEntry, "id"> = {
+    word: entry.word.trim(),
+    partOfSpeech: entry.partOfSpeech ?? "",
+    definition: entry.definition ?? "",
+    roots: entry.roots ?? [],
+    etymology: entry.etymology ?? "",
+    example: entry.example ?? "",
+    clozes: entry.clozes ?? [],
+    myMeaning: entry.myMeaning.trim().slice(0, 500),
+    context: (entry.context ?? existing?.context ?? "").slice(0, 600),
+    source: (entry.source ?? existing?.source ?? "").slice(0, 200),
+    createdAt: existing?.createdAt ?? now,
+    ...(existing ? pickProgress(existing) : await newProgress()),
+  };
+  await words(uid).doc(id).set(data);
+  return { id, ...data };
+}
+
+export function pickProgress(w: WordProgress): WordProgress {
+  return {
+    fsrs: w.fsrs,
+    dueAt: w.dueAt,
+    reviews: w.reviews,
+    lapses: w.lapses,
+    stability: w.stability,
+    mastered: w.mastered,
+    masteredAt: w.masteredAt,
+  };
+}
+
+export async function recordReview(uid: string, id: string, grade: Grade): Promise<WordEntry | null> {
+  const w = await getWord(uid, id);
+  if (!w) return null;
+  const next = await review(pickProgress(w), grade);
+  await words(uid).doc(id).update({ ...next });
+  return { ...w, ...next };
+}
+
+export async function updateMeaning(uid: string, id: string, myMeaning: string) {
+  await words(uid).doc(id).update({ myMeaning: myMeaning.trim().slice(0, 500) });
+}
+
+/** Bring a mastered word back into rotation (e.g. it slipped). */
+export async function relearn(uid: string, id: string) {
+  await words(uid).doc(id).update({ ...(await newProgress()) });
+}
+
+export async function deleteWord(uid: string, id: string) {
+  await words(uid).doc(id).delete();
+}

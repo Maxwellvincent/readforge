@@ -1,0 +1,52 @@
+import { defineWord } from "@/lib/vocab/ai";
+import { deleteWord, listWords, relearn, saveWord, updateMeaning } from "@/lib/vocab/store";
+import { requireUser, serverError, unauthorized } from "@/lib/training/server";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+// Your Word Bank.
+export async function GET() {
+  const { user } = await requireUser();
+  if (!user) return unauthorized();
+  try {
+    return Response.json({ words: await listWords(user.uid) });
+  } catch (err) {
+    return serverError(err, "Word Bank error");
+  }
+}
+
+// action "define": quick definition before saving. action "save": store it with your own meaning.
+export async function POST(request: Request) {
+  const { user } = await requireUser();
+  if (!user) return unauthorized();
+  try {
+    const body = await request.json();
+    if (body.action === "define") {
+      const word = String(body.word ?? "").trim();
+      if (!word || word.length > 60) return Response.json({ error: "Enter a word or short phrase." }, { status: 400 });
+      return Response.json(await defineWord(word, body.context));
+    }
+    if (body.action === "save") {
+      if (!body.word || !String(body.myMeaning ?? "").trim()) {
+        return Response.json({ error: "Write the meaning in your own words first." }, { status: 400 });
+      }
+      return Response.json(await saveWord(user.uid, body));
+    }
+    if (body.action === "meaning") {
+      await updateMeaning(user.uid, body.id, String(body.myMeaning ?? ""));
+      return Response.json({ ok: true });
+    }
+    if (body.action === "relearn") {
+      await relearn(user.uid, body.id);
+      return Response.json({ ok: true });
+    }
+    if (body.action === "delete") {
+      await deleteWord(user.uid, body.id);
+      return Response.json({ ok: true });
+    }
+    return Response.json({ error: "Unknown action" }, { status: 400 });
+  } catch (err) {
+    return serverError(err, "Word Bank error");
+  }
+}
