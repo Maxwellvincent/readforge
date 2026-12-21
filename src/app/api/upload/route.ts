@@ -1,3 +1,4 @@
+import { extractPdfText } from "@/lib/pdf";
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/firebase/session";
 import { addDocument } from "@/lib/db/server";
@@ -26,13 +27,8 @@ export async function POST(request: NextRequest) {
 
     if (fileType === "pdf") {
       try {
-        const arrayBuffer = await file.arrayBuffer();
-        const buffer = Buffer.from(arrayBuffer);
-        // Dynamic import to avoid edge runtime issues
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const pdfParse = require("pdf-parse");
-        const pdfData = await pdfParse(buffer);
-        content = pdfData.text.replace(/\s+/g, " ").trim();
+        const text = await extractPdfText(await file.arrayBuffer());
+        content = text.replace(/\s+/g, " ").trim();
       } catch {
         return NextResponse.json(
           { error: "Failed to extract PDF text. Try pasting the text instead." },
