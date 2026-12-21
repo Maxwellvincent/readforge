@@ -3,6 +3,7 @@ import { getSessionUser } from "@/lib/firebase/session";
 import Parser from "rss-parser";
 import { RSS_FEEDS, articleFromRSSItem } from "@/lib/rss";
 import type { Article } from "@/types";
+import { archiveArticles, listArchive } from "@/lib/articleArchive";
 
 const parser = new Parser({
   customFields: {
@@ -34,7 +35,7 @@ export async function GET(request: Request) {
     try {
       const parsed = await parser.parseURL(feed.url);
       return parsed.items
-        .slice(0, 5)
+        .slice(0, 15)
         .map((item) => articleFromRSSItem(item, feed));
     } catch {
       return [] as Article[];
@@ -42,9 +43,25 @@ export async function GET(request: Request) {
   });
 
   const results = await Promise.allSettled(articlePromises);
-  let articles: Article[] = results
+  const live: Article[] = results
     .flatMap((r) => (r.status === "fulfilled" ? r.value : []))
     .filter((a) => a.content.length > 200 || a.excerpt.length > 100);
+
+  // Keep what the feeds show today, and add everything seen before.
+  let archived: Article[] = [];
+  try {
+    await archiveArticles(live);
+    archived = await listArchive({ limit: Math.max(limit, 300), source: source ?? undefined });
+  } catch (err) {
+    console.error("Article archive unavailable:", err);
+  }
+  const seen = new Set(live.map((a) => a.id));
+  // Older items go out as teasers to keep the response small; the reader
+  // fetches the full text when it opens one.
+  const older = archived
+    .filter((a) => !seen.has(a.id))
+    .map((a) => ({ ...a, content: a.excerpt }));
+  let articles: Article[] = [...live, ...older];
 
   // Filter
   if (level) articles = articles.filter((a) => a.reading_level === level);

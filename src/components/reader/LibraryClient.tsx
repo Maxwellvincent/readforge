@@ -171,7 +171,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, readwi
   const fetchArticles = useCallback(async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams({ limit: "60" });
+      const params = new URLSearchParams({ limit: "300" });
       if (level !== "all") params.set("level", level);
       if (source !== "all") params.set("source", source);
       const res = await fetch(`/api/articles?${params}`);
