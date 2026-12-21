@@ -6,7 +6,7 @@ import {
   Zap, BookOpen, CheckCircle, TrendingUp, ArrowUp,
   Loader2, Maximize2, X, Target,
 } from "lucide-react";
-import { updateProfile } from "@/lib/db/client";
+import { SteppedQuiz, fromCars, type StepQuestion } from "@/components/quiz/SteppedQuiz";
 import type { Article } from "@/types";
 import { levelLabel, levelBadgeColor } from "@/lib/utils";
 
@@ -20,11 +20,7 @@ interface Props {
   baselineWpm: number;
 }
 
-interface QuizQuestion {
-  question: string;
-  options: string[];
-  correctIndex: number;
-}
+type QuizQuestion = StepQuestion;
 
 const SAMPLE_TEXTS: {
   title: string;
@@ -232,11 +228,18 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
 
   // Comprehension quiz
   const [showQuiz, setShowQuiz] = useState(false);
-  const [quizAnswers, setQuizAnswers] = useState<(number | null)[]>([null, null, null, null]);
   const [quizSubmitted, setQuizSubmitted] = useState(false);
   const [comprehensionScore, setComprehensionScore] = useState<number | null>(null);
+  // Live articles and custom text get a quiz made from the passage itself.
+  const [genQuiz, setGenQuiz] = useState<QuizQuestion[] | null>(null);
+  const [genLoading, setGenLoading] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
+  // Ids of this run's saved result, so the quiz score can be added after.
+  const runIds = useRef<{ id: string | null; logId: string | null }>({ id: null, logId: null });
+  const [levelError, setLevelError] = useState<string | null>(null);
 
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Ramp: speed eases from the session speed up to the next target across the passage.
+  const [ramp, setRamp] = useState(false);
 
   // Fetch live library articles once on mount
   useEffect(() => {
@@ -262,14 +265,21 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
       ? stripHtml(libraryArticles[selectedLibraryIdx]?.content ?? libraryArticles[selectedLibraryIdx]?.excerpt ?? "")
       : SAMPLE_TEXTS[selectedText].text;
 
-  const activeQuiz = textSource === "sample" ? SAMPLE_TEXTS[selectedText].quiz : null;
+  const activeQuiz: QuizQuestion[] | null = textSource === "sample" ? SAMPLE_TEXTS[selectedText].quiz : genQuiz;
+  const activeTitle =
+    textSource === "sample" ? SAMPLE_TEXTS[selectedText].title
+    : textSource === "library" ? (libraryArticles[selectedLibraryIdx]?.title ?? "Live article")
+    : "Custom text";
+  const activeArticleId = textSource === "library" ? libraryArticles[selectedLibraryIdx]?.id : undefined;
   const words = activeText.trim().split(/\s+/).filter(Boolean);
   const currentWord = words[wordIndex] ?? "";
   const pivotIndex = getPivotIndex(currentWord);
-  const msPerWord = Math.round((60 / wpm) * 1000);
+  const rampTarget = nextTarget(wpm);
+  const liveWpm =
+    ramp && words.length > 1 ? Math.round(wpm + ((rampTarget - wpm) * wordIndex) / (words.length - 1)) : wpm;
+  const msPerWord = Math.round((60 / liveWpm) * 1000);
 
   const stop = useCallback(() => {
-    if (intervalRef.current) clearInterval(intervalRef.current);
     setPlaying(false);
   }, []);
 
@@ -278,25 +288,21 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
     setPlaying(true);
   }, [finished]);
 
+  // One timer per word, so the speed can change word by word in ramp mode.
   useEffect(() => {
-    if (playing) {
-      intervalRef.current = setInterval(() => {
-        setWordIndex((prev) => {
-          if (prev >= words.length - 1) {
-            stop();
-            setFinished(true);
-            saveSession();
-            return prev;
-          }
-          return prev + 1;
-        });
-      }, msPerWord);
-    } else {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    }
-    return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
+    if (!playing) return;
+    const t = setTimeout(() => {
+      if (wordIndex >= words.length - 1) {
+        setPlaying(false);
+        setFinished(true);
+        saveSession();
+      } else {
+        setWordIndex(wordIndex + 1);
+      }
+    }, msPerWord);
+    return () => clearTimeout(t);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, msPerWord, words.length, stop]);
+  }, [playing, wordIndex, msPerWord, words.length]);
 
   async function saveSession() {
     if (!userId) return;
@@ -306,11 +312,20 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
       const res = await fetch("/api/speed/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ wpm, mode: "rsvp", comprehensionScore }),
+        body: JSON.stringify({
+          wpm,
+          rampTo: ramp ? rampTarget : undefined,
+          mode: "rsvp",
+          comprehensionScore,
+          title: activeTitle,
+          words: words.length,
+          articleId: activeArticleId,
+        }),
         signal: AbortSignal.timeout(15000),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? `Save failed (${res.status})`);
+      runIds.current = { id: data.id ?? null, logId: data.logId ?? null };
       setSaved(true);
     } catch (e) {
       setSaveError(e instanceof Error && e.name !== "TimeoutError" ? e.message : "Couldn't save. Check your connection.");
@@ -324,28 +339,80 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
     setWordIndex(0);
     setFinished(false);
     setShowQuiz(false);
-    setQuizAnswers([null, null, null, null]);
     setQuizSubmitted(false);
     setComprehensionScore(null);
     setSaved(false);
+    setGenQuiz(null);
+    setGenError(null);
+    setLevelError(null);
+    runIds.current = { id: null, logId: null };
   }
 
-  function submitQuiz() {
+  async function makeQuiz() {
+    setGenLoading(true);
+    setGenError(null);
+    try {
+      const res = await fetch("/api/questions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          passage: activeText,
+          mode: "comprehension",
+          level: textSource === "library" ? libraryArticles[selectedLibraryIdx]?.reading_level : undefined,
+          count: 5,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      const qs = fromCars(Array.isArray(data.questions) ? data.questions : []);
+      if (!qs.length) throw new Error(data.error ?? "Couldn't make questions for this text.");
+      setGenQuiz(qs);
+      setShowQuiz(true);
+    } catch (e) {
+      setGenError(e instanceof Error ? e.message : "Couldn't make questions.");
+    } finally {
+      setGenLoading(false);
+    }
+  }
+
+  // Score is saved onto this run's result; typed questions also move Level Up skills.
+  function submitQuiz(picked: number[], score: number) {
     if (!activeQuiz) return;
-    const correct = activeQuiz.filter((q, i) => quizAnswers[i] === q.correctIndex).length;
-    const score = Math.round((correct / activeQuiz.length) * 100);
     setComprehensionScore(score);
     setQuizSubmitted(true);
+    const correct = picked.filter((a, i) => a === activeQuiz[i].correctIndex).length;
+    const { id, logId } = runIds.current;
+    const post = (url: string, body: unknown) =>
+      fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
+    if (id) post("/api/speed/save", { id, comprehensionScore: score });
+    post("/api/reading/log", {
+      ...(logId ? { id: logId } : { kind: "quiz", title: activeTitle, articleId: activeArticleId, words: words.length }),
+      score,
+      correct,
+      total: activeQuiz.length,
+      answers: activeQuiz.map((q, i) => ({ type: q.type, question: q.question, correct: picked[i] === q.correctIndex })),
+    });
   }
 
   async function levelUp() {
     const next = nextTarget(wpm);
-    // Save new WPM to profile
+    setLevelError(null);
     if (userId) {
-      await updateProfile(userId, { currentWpm: next });
+      try {
+        const res = await fetch("/api/speed/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "levelUp", currentWpm: next }),
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!res.ok) throw new Error();
+      } catch {
+        setLevelError("Couldn't save your new level. Try again.");
+        return;
+      }
     }
     setLocalCurrentWpm(next);
     setWpm(next);
+    setRamp(false);
     reset();
   }
 
@@ -387,7 +454,7 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
         </div>
 
         <p className={`text-xs text-muted-foreground mb-8 text-center ${fullscreen ? "text-sm" : ""}`}>
-          {wordIndex + 1} / {words.length} · {wpm} WPM
+          {wordIndex + 1} / {words.length} · {liveWpm} WPM{ramp ? ` (ramping to ${rampTarget})` : ""}
         </p>
 
         <div className="flex items-center justify-center gap-4">
@@ -429,7 +496,7 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
           <div className="flex items-center justify-between px-8 py-4 border-b border-border">
             <div className="flex items-center gap-3">
               <Zap className="w-4 h-4 text-[var(--sand-ink)]" />
-              <span className="font-bold text-[var(--sand-ink)]">{wpm} WPM</span>
+              <span className="font-bold text-[var(--sand-ink)]">{liveWpm} WPM</span>
               <span className="text-xs text-muted-foreground">·</span>
               <span className="text-xs text-muted-foreground">
                 {textSource === "sample"
@@ -455,7 +522,7 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
           {/* Auto-close on finish */}
           {finished && (
             <div className="px-8 pb-8 text-center">
-              <p className="text-[var(--sage-ink)] font-semibold mb-3">✓ Session complete at {wpm} WPM</p>
+              <p className="text-[var(--sage-ink)] font-semibold mb-3">✓ Session complete at {ramp ? `${wpm} → ${rampTarget}` : wpm} WPM</p>
               <button
                 onClick={() => setFocusMode(false)}
                 className="bg-primary text-primary-foreground px-6 py-2.5 rounded-xl font-medium text-sm hover:bg-primary/90 transition-colors"
@@ -605,7 +672,7 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
                       <RotateCcw className="w-3 h-3" /> Shuffle
                     </button>
                   </div>
-                  <p className="text-xs text-muted-foreground/60 mt-1">No quiz for live articles · Use Curated for comprehension testing</p>
+                  <p className="text-xs text-muted-foreground/60 mt-1">A quiz is made from the article when you finish · 70%+ to level up</p>
                 </>
               )}
             </>
@@ -674,6 +741,20 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
               </button>
             ))}
           </div>
+          <label className="mt-4 flex items-start gap-3 rounded-xl border border-border px-4 py-3 cursor-pointer hover:border-primary/30">
+            <input
+              type="checkbox"
+              checked={ramp}
+              onChange={(e) => { setRamp(e.target.checked); reset(); }}
+              className="mt-1 accent-primary"
+            />
+            <span className="text-sm">
+              <span className="font-medium">Ramp mode: {wpm} → {rampTarget} WPM</span>
+              <span className="block text-xs text-muted-foreground">
+                Starts at your session speed and speeds up gradually to the target by the last word. {rampTarget} only becomes your Current if you pass the quiz (70%+).
+              </span>
+            </span>
+          </label>
         </div>
 
         {/* RSVP Display */}
@@ -692,7 +773,7 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
                   <CheckCircle className="w-8 h-8 text-primary" />
                 )}
                 <div>
-                  <h3 className="text-xl font-bold">Session Complete — {wpm} WPM</h3>
+                  <h3 className="text-xl font-bold">Session Complete — {ramp ? `${wpm} → ${rampTarget}` : wpm} WPM</h3>
                   <p className="text-xs text-muted-foreground">
                     {saved ? "Logged to your profile ✓" : saving ? "Saving..." : saveError ? (
                       <button onClick={saveSession} className="underline text-[var(--sand-ink)]">
@@ -719,7 +800,9 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
                   <>
                     <p className="font-semibold mb-1">✓ {comprehensionScore}% comprehension — ready to level up!</p>
                     <p className="text-xs opacity-80">
-                      You read {wpm} WPM with strong retention. Next target: <strong>{target} WPM</strong>.
+                      {ramp
+                        ? <>You held on as speed climbed to {rampTarget} WPM. Level up to make <strong>{target} WPM</strong> your Current.</>
+                        : <>You read {wpm} WPM with strong retention. Next target: <strong>{target} WPM</strong>.</>}
                     </p>
                   </>
                 ) : (
@@ -757,106 +840,41 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
                   <ArrowUp className="w-4 h-4" /> Level Up to {target} WPM
                 </button>
               )}
-              {!showQuiz && activeQuiz && (
+              {!showQuiz && activeQuiz && !quizSubmitted && (
                 <button
                   onClick={() => setShowQuiz(true)}
-                  className="flex items-center gap-2 bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] border border-primary/30 text-primary px-5 py-2.5 rounded-xl text-sm font-medium hover:bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] transition-colors"
+                  className="flex items-center gap-2 bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] border border-primary/30 text-primary px-5 py-2.5 rounded-xl text-sm font-medium transition-colors"
                 >
                   <BookOpen className="w-4 h-4" /> Test Comprehension
                 </button>
               )}
               {!activeQuiz && (
-                <p className="text-xs text-muted-foreground self-center">
-                  Use sample texts to unlock comprehension testing and level-up.
-                </p>
+                <button
+                  onClick={makeQuiz}
+                  disabled={genLoading || words.length < 40}
+                  className="flex items-center gap-2 bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] border border-primary/30 text-primary px-5 py-2.5 rounded-xl text-sm font-medium transition-colors disabled:opacity-50"
+                >
+                  {genLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <BookOpen className="w-4 h-4" />}
+                  {genLoading ? "Making questions…" : "Test Comprehension"}
+                </button>
               )}
             </div>
+            {genError && <p className="text-xs text-[var(--rose-ink)] mt-3">{genError}</p>}
+            {levelError && <p className="text-xs text-[var(--rose-ink)] mt-3">{levelError}</p>}
           </div>
         )}
 
         {/* ─── COMPREHENSION QUIZ ─────────────────────────────────────── */}
-        {showQuiz && activeQuiz && !quizSubmitted && (
+        {showQuiz && activeQuiz && (
           <div className="bg-card border border-border rounded-[10px] p-6 mb-6">
-            <div className="flex items-center gap-3 mb-6">
-              <BookOpen className="w-5 h-5 text-primary" />
-              <h3 className="font-bold text-lg">Comprehension Quiz</h3>
-              <span className="text-xs text-muted-foreground ml-auto">4 questions · no scrolling back</span>
-            </div>
-
-            <div className="space-y-6">
-              {activeQuiz.map((q, qi) => (
-                <div key={qi}>
-                  <p className="text-sm font-medium mb-3">
-                    <span className="text-primary font-bold mr-2">{qi + 1}.</span>
-                    {q.question}
-                  </p>
-                  <div className="space-y-2">
-                    {q.options.map((opt, oi) => (
-                      <button
-                        key={oi}
-                        onClick={() => {
-                          const updated = [...quizAnswers];
-                          updated[qi] = oi;
-                          setQuizAnswers(updated);
-                        }}
-                        className={`w-full text-left text-sm px-4 py-2.5 rounded-lg border transition-colors ${
-                          quizAnswers[qi] === oi
-                            ? "bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] border-primary/40 text-primary"
-                            : "border-border text-muted-foreground hover:border-primary/30 hover:text-foreground"
-                        }`}
-                      >
-                        <span className="font-medium mr-2">{["A","B","C","D"][oi]}.</span>
-                        {opt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <button
-              onClick={submitQuiz}
-              disabled={quizAnswers.some((a) => a === null)}
-              className="mt-6 w-full bg-primary text-primary-foreground py-3 rounded-xl font-semibold text-sm hover:bg-primary/90 transition-colors disabled:opacity-40"
-            >
-              Submit Answers
-            </button>
-            <p className="text-xs text-muted-foreground text-center mt-2">
-              Answer all 4 questions · 70% or above unlocks level-up
-            </p>
-          </div>
-        )}
-
-        {/* Quiz answers revealed after submission */}
-        {quizSubmitted && activeQuiz && showQuiz && (
-          <div className="bg-card border border-border rounded-[10px] p-6 mb-6">
-            <div className="flex items-center justify-between mb-5">
-              <h3 className="font-bold text-lg">Quiz Results</h3>
-              <span className={`text-xl font-bold ${comprehensionScore! >= 70 ? "text-[var(--sage-ink)]" : "text-[var(--sand-ink)]"}`}>
-                {comprehensionScore}%
-              </span>
-            </div>
-            <div className="space-y-4">
-              {activeQuiz.map((q, qi) => {
-                const userAnswer = quizAnswers[qi];
-                const correct = userAnswer === q.correctIndex;
-                return (
-                  <div key={qi} className={`rounded-xl p-4 border text-sm ${correct ? "bg-card border-border" : "bg-card border-border"}`}>
-                    <p className="font-medium mb-2">
-                      {correct ? "✓" : "✗"} {q.question}
-                    </p>
-                    {!correct && userAnswer !== null && (
-                      <p className="text-xs text-[var(--rose-ink)] mb-1">
-                        You chose: {q.options[userAnswer]}
-                      </p>
-                    )}
-                    <p className="text-xs text-[var(--sage-ink)]">
-                      Correct: {q.options[q.correctIndex]}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
+            {!quizSubmitted && (
+              <div className="flex items-center gap-3 mb-5">
+                <BookOpen className="w-5 h-5 text-primary" />
+                <h3 className="font-bold text-lg">Comprehension Quiz</h3>
+                <span className="text-xs text-muted-foreground ml-auto">70% or above unlocks level-up</span>
+              </div>
+            )}
+            <SteppedQuiz key={activeQuiz[0]?.question} questions={activeQuiz} onSubmit={submitQuiz} />
           </div>
         )}
 

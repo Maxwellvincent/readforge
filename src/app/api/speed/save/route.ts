@@ -1,32 +1,57 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
+import { logReading } from "@/lib/reading/log";
 
 export const dynamic = "force-dynamic";
 
 // Logs a speed-reading result server-side. The browser Firestore write could
 // hang forever on "Saving..." when its connection never confirmed the write.
+//   { wpm, mode, rampTo?, title?, words? }        -> new result, returns { id, logId }
+//   { id, comprehensionScore } -> adds the quiz score afterwards (log entry via /api/reading/log)
+//   { action: "levelUp", currentWpm }              -> moves Current up after a passed quiz
 export async function POST(request: Request) {
   const { user } = await requireUser();
   if (!user) return unauthorized();
   try {
     const body = await request.json();
+    const userRef = adminDb().collection("users").doc(user.uid);
+
+    if (body.action === "levelUp") {
+      const next = Math.round(Number(body.currentWpm));
+      if (!(next > 0 && next < 5000)) return Response.json({ error: "Invalid WPM" }, { status: 400 });
+      await userRef.set({ currentWpm: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      return Response.json({ ok: true, currentWpm: next });
+    }
+
+    if (typeof body.id === "string" && typeof body.comprehensionScore === "number") {
+      const score = Math.max(0, Math.min(100, Math.round(body.comprehensionScore)));
+      await userRef.collection("wpmTests").doc(body.id.slice(0, 100)).set({ comprehensionScore: score }, { merge: true });
+      return Response.json({ ok: true });
+    }
+
     const wpm = Math.round(Number(body.wpm));
     const mode = ["normal", "rsvp", "focus"].includes(body.mode) ? body.mode : "rsvp";
     if (!(wpm > 0 && wpm < 5000)) return Response.json({ error: "Invalid WPM" }, { status: 400 });
     const score = body.comprehensionScore;
-    await adminDb()
-      .collection("users")
-      .doc(user.uid)
-      .collection("wpmTests")
-      .add({
-        wpm,
-        comprehensionScore: typeof score === "number" ? Math.round(score) : null,
-        articleId: typeof body.articleId === "string" ? body.articleId.slice(0, 200) : null,
-        mode,
-        testedAt: FieldValue.serverTimestamp(),
-      });
-    return Response.json({ ok: true });
+    const rampTo = Number(body.rampTo) > wpm && Number(body.rampTo) < 5000 ? Math.round(Number(body.rampTo)) : null;
+    const ref = await userRef.collection("wpmTests").add({
+      wpm,
+      rampTo,
+      comprehensionScore: typeof score === "number" ? Math.round(score) : null,
+      articleId: typeof body.articleId === "string" ? body.articleId.slice(0, 200) : null,
+      mode,
+      testedAt: FieldValue.serverTimestamp(),
+    });
+    const logId = await logReading(user.uid, {
+      kind: "rsvp",
+      title: body.title,
+      articleId: body.articleId,
+      words: body.words,
+      wpm,
+      rampTo,
+    });
+    return Response.json({ ok: true, id: ref.id, logId });
   } catch (err) {
     return serverError(err, "Speed save error");
   }
