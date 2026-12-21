@@ -2,6 +2,7 @@
 import { adminDb } from "@/lib/firebase/admin";
 import { encodeDocId } from "@/lib/db/ids";
 import type { WordInfo } from "./ai";
+import { cleanCategory } from "./shared";
 import { newProgress, review, type Grade, type WordProgress } from "./schedule";
 
 export interface WordEntry extends WordInfo, WordProgress {
@@ -45,6 +46,9 @@ export async function saveWord(
     etymology: entry.etymology ?? "",
     example: entry.example ?? "",
     clozes: entry.clozes ?? [],
+    ...(entry.category || existing?.category
+      ? cleanCategory(entry.category ?? existing?.category, entry.topic ?? existing?.topic)
+      : {}),
     myMeaning: entry.myMeaning.trim().slice(0, 500),
     context: (entry.context ?? existing?.context ?? "").slice(0, 600),
     source: (entry.source ?? existing?.source ?? "").slice(0, 200),
@@ -86,4 +90,10 @@ export async function relearn(uid: string, id: string) {
 
 export async function deleteWord(uid: string, id: string) {
   await words(uid).doc(id).delete();
+}
+
+export async function setCategories(uid: string, cats: Record<string, { category: string; topic: string }>) {
+  const batch = adminDb().batch();
+  for (const [id, c] of Object.entries(cats)) batch.update(words(uid).doc(id), cleanCategory(c.category, c.topic));
+  await batch.commit();
 }

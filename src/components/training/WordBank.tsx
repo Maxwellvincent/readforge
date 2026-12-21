@@ -1,10 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BookA, Brain, Plus, RotateCcw, Trash2, Trophy } from "lucide-react";
 import type { WordInfo } from "@/lib/vocab/ai";
 import type { WordEntry } from "@/lib/vocab/store";
-import { GRADE_LABELS, MASTERED_STABILITY_DAYS, quizKind, type Grade, type QuizKind } from "@/lib/vocab/shared";
+import {
+  GENERAL_TOPICS,
+  GRADE_LABELS,
+  MASTERED_STABILITY_DAYS,
+  MEDICAL_TOPICS,
+  quizKind,
+  type Grade,
+  type QuizKind,
+  type WordCategory,
+} from "@/lib/vocab/shared";
 import { cn } from "@/lib/utils";
 import { api, ErrorBox, GhostButton, PageHeader, Panel, PrimaryButton, ScorePill, TextArea } from "./shared";
 
@@ -392,27 +401,146 @@ function ReviewQueue({ due, onDone, onAdd }: { due: WordEntry[]; onDone: () => v
 
 // ── List ──
 
+type Status = "all" | "due" | "learning" | "mastered";
+type WordSort = "newest" | "az" | "due" | "weakest";
+const WORD_PAGE = 12;
+
 function WordList({ words, onChange }: { words: WordEntry[]; onChange: () => void }) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
-  const shown = words.filter((w) => !q || `${w.word} ${w.definition} ${w.myMeaning}`.toLowerCase().includes(q.toLowerCase()));
+  const [cat, setCat] = useState<"all" | WordCategory>("all");
+  const [topic, setTopic] = useState<string | null>(null);
+  const [status, setStatus] = useState<Status>("all");
+  const [sort, setSort] = useState<WordSort>("newest");
+  const [shownCount, setShownCount] = useState(WORD_PAGE);
+  const [sorting, setSorting] = useState(false);
+  const [now] = useState(() => Date.now());
+  const triedSort = useRef(false);
+
+  // Words saved before categories existed get sorted once, in the background.
+  const uncategorized = words.filter((w) => !w.category).length;
+  useEffect(() => {
+    if (!uncategorized || triedSort.current) return;
+    triedSort.current = true;
+    setSorting(true);
+    api<{ categorized: number }>("/api/vocab", { action: "categorize" })
+      .then((d) => d.categorized && onChange())
+      .catch(() => {})
+      .finally(() => setSorting(false));
+  }, [uncategorized, onChange]);
+
+  const inCat = useMemo(() => words.filter((w) => cat === "all" || (w.category ?? "general") === cat), [words, cat]);
+  const topics = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const w of inCat) if (w.topic) m.set(w.topic, (m.get(w.topic) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  }, [inCat]);
+
+  const shown = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const list = inCat.filter((w) => {
+      if (topic && w.topic !== topic) return false;
+      if (status === "due" && !isDue(w, now)) return false;
+      if (status === "learning" && w.mastered) return false;
+      if (status === "mastered" && !w.mastered) return false;
+      if (!needle) return true;
+      // Search covers roots too, so "hepat" finds every liver word.
+      return `${w.word} ${w.definition} ${w.myMeaning} ${w.roots.map((r) => `${r.part} ${r.meaning}`).join(" ")}`
+        .toLowerCase()
+        .includes(needle);
+    });
+    const by: Record<WordSort, (a: WordEntry, b: WordEntry) => number> = {
+      newest: (a, b) => b.createdAt.localeCompare(a.createdAt),
+      az: (a, b) => a.word.localeCompare(b.word),
+      due: (a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime(),
+      weakest: (a, b) => (a.stability ?? 0) - (b.stability ?? 0) || b.lapses - a.lapses,
+    };
+    return [...list].sort(by[sort]);
+  }, [inCat, topic, status, q, sort, now]);
 
   async function act(action: "relearn" | "delete", id: string) {
     await api("/api/vocab", { action, id });
     onChange();
   }
 
+  async function move(id: string, value: string) {
+    const [category, t] = value.split("|");
+    await api("/api/vocab", { action: "category", id, category, topic: t });
+    onChange();
+  }
+
+  function reset<T>(set: (v: T) => void) {
+    return (v: T) => {
+      set(v);
+      setShownCount(WORD_PAGE);
+    };
+  }
+
   if (words.length === 0) return <p className="text-sm text-muted-foreground">No words yet. Add one, or highlight a word while reading.</p>;
+
+  const count = (c: "all" | WordCategory) => (c === "all" ? words.length : words.filter((w) => (w.category ?? "general") === c).length);
+  const pill = (active: boolean) =>
+    cn("px-3 py-1.5 rounded-lg text-sm whitespace-nowrap", active ? "bg-violet-500/15 text-violet-500" : "text-muted-foreground hover:text-foreground");
 
   return (
     <div className="space-y-3">
-      <input
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="Search your words"
-        className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
-      />
-      {shown.map((w) => {
+      <div className="flex gap-1 border border-border rounded-xl p-1 w-fit">
+        {(["all", "medical", "general"] as const).map((c) => (
+          <button
+            key={c}
+            onClick={() => {
+              reset(setCat)(c);
+              setTopic(null);
+            }}
+            className={pill(cat === c)}
+          >
+            {c === "all" ? "All" : c === "medical" ? "Medical" : "General"} <span className="text-xs opacity-60">{count(c)}</span>
+          </button>
+        ))}
+      </div>
+
+      {topics.length > 1 && (
+        <div className="flex flex-wrap gap-1.5">
+          <button onClick={() => reset(setTopic)(null)} className={cn("text-xs px-2.5 py-1 rounded-full border", !topic ? "border-violet-400 text-violet-500" : "border-border text-muted-foreground")}>
+            Every topic
+          </button>
+          {topics.map(([t, n]) => (
+            <button
+              key={t}
+              onClick={() => reset(setTopic)(topic === t ? null : t)}
+              className={cn("text-xs px-2.5 py-1 rounded-full border", topic === t ? "border-violet-400 text-violet-500" : "border-border text-muted-foreground")}
+            >
+              {t} <span className="opacity-60">{n}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        <input
+          value={q}
+          onChange={(e) => reset(setQ)(e.target.value)}
+          placeholder="Search words, meanings or roots (e.g. hepat)"
+          className="flex-1 min-w-[12rem] rounded-xl border border-border bg-background px-3 py-2 text-sm"
+        />
+        <select value={status} onChange={(e) => reset(setStatus)(e.target.value as Status)} className="rounded-xl border border-border bg-background px-2 py-2 text-sm">
+          <option value="all">Any status</option>
+          <option value="due">Due now</option>
+          <option value="learning">Learning</option>
+          <option value="mastered">Mastered</option>
+        </select>
+        <select value={sort} onChange={(e) => setSort(e.target.value as WordSort)} className="rounded-xl border border-border bg-background px-2 py-2 text-sm">
+          <option value="newest">Newest</option>
+          <option value="az">A–Z</option>
+          <option value="due">Due soonest</option>
+          <option value="weakest">Weakest memory</option>
+        </select>
+      </div>
+
+      {sorting && <p className="text-xs text-muted-foreground">Sorting your older words into categories…</p>}
+      {shown.length === 0 && <p className="text-sm text-muted-foreground">No words match.</p>}
+
+      {shown.slice(0, shownCount).map((w) => {
         const progress = Math.min(100, Math.round(((w.stability ?? 0) / MASTERED_STABILITY_DAYS) * 100));
         return (
           <div key={w.id} className="bg-card border border-border rounded-2xl p-4">
@@ -420,8 +548,9 @@ function WordList({ words, onChange }: { words: WordEntry[]; onChange: () => voi
               <div className="flex items-center justify-between gap-3">
                 <p className="font-medium">
                   {w.word} {w.mastered && <Trophy className="w-3.5 h-3.5 inline text-amber-400" />}
+                  {w.topic && <span className="ml-2 text-xs font-normal text-muted-foreground">{w.topic}</span>}
                 </p>
-                <span className="text-xs text-muted-foreground">
+                <span className="text-xs text-muted-foreground shrink-0">
                   {w.mastered ? "Mastered" : `next ${new Date(w.dueAt).toLocaleDateString()}`}
                 </span>
               </div>
@@ -439,7 +568,25 @@ function WordList({ words, onChange }: { words: WordEntry[]; onChange: () => voi
                   {w.reviews} reviews · {w.lapses} lapses · memory strength {w.stability ?? 0} days
                   {w.source && ` · from ${w.source}`}
                 </p>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={`${w.category ?? "general"}|${w.topic ?? ""}`}
+                    onChange={(e) => move(w.id, e.target.value)}
+                    className="rounded-xl border border-border bg-background px-2 py-1.5 text-xs"
+                    aria-label="Category"
+                  >
+                    {!w.topic && <option value={`${w.category ?? "general"}|`}>Uncategorized</option>}
+                    <optgroup label="Medical">
+                      {MEDICAL_TOPICS.map((t) => (
+                        <option key={t} value={`medical|${t}`}>{t}</option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="General">
+                      {GENERAL_TOPICS.map((t) => (
+                        <option key={t} value={`general|${t}`}>{t}</option>
+                      ))}
+                    </optgroup>
+                  </select>
                   {w.mastered && (
                     <GhostButton onClick={() => act("relearn", w.id)}>
                       <RotateCcw className="w-4 h-4" /> Relearn
@@ -454,6 +601,12 @@ function WordList({ words, onChange }: { words: WordEntry[]; onChange: () => voi
           </div>
         );
       })}
+
+      {shown.length > shownCount && (
+        <div className="text-center">
+          <GhostButton onClick={() => setShownCount((n) => n + WORD_PAGE)}>Show more ({shown.length - shownCount} left)</GhostButton>
+        </div>
+      )}
     </div>
   );
 }
