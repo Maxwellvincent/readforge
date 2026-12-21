@@ -1,5 +1,6 @@
 import { categorizeWords, defineWord } from "@/lib/vocab/ai";
 import { deleteWord, listWords, relearn, saveWord, setCategories, updateMeaning } from "@/lib/vocab/store";
+import { addRootsFromWord } from "@/lib/vocab/roots";
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +32,10 @@ export async function POST(request: Request) {
       if (!body.word || !String(body.myMeaning ?? "").trim()) {
         return Response.json({ error: "Write the meaning in your own words first." }, { status: 400 });
       }
-      return Response.json(await saveWord(user.uid, body));
+      const saved = await saveWord(user.uid, body);
+      // Its roots join your Roots deck.
+      await addRootsFromWord(user.uid, saved.word, saved.roots).catch((e) => console.error("Root sync failed:", e));
+      return Response.json(saved);
     }
     if (body.action === "meaning") {
       await updateMeaning(user.uid, body.id, String(body.myMeaning ?? ""));
