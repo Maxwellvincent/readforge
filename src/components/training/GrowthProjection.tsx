@@ -131,8 +131,8 @@ export function GrowthProjection({
                   : overall.settle.days === null
                     ? "Still moving a year from now at this many questions a day."
                     : overall.settle.days === 0
-                      ? "Your score already matches how well you read now. Every point above it is real growth."
-                      : `Around ${dateIn(overall.settle.days)}. Until then your score is catching up to how well you already read. Passing it means you're reading better.`
+                      ? "Your score already matches how well you read now. Staying above it for a few weeks is the sign of real growth."
+                      : `Around ${dateIn(overall.settle.days)}. Until then your score is catching up to how well you already read. Staying above it for a few weeks means you're reading better.`
               }
             />
           </div>
@@ -145,7 +145,7 @@ export function GrowthProjection({
             Based on your last {practice.answered} answers ({Math.round((practice.correct / practice.answered) * 100)}% right)
             {own ? " and the skills you usually practice" : `, with ${perDay} questions a day split evenly across the skills you've started`}. It assumes your
             accuracy holds, with a small dip as questions get harder, so getting better gets you there sooner. The early date is where 2 in 10 simulated runs
-            arrive; the late date is where 8 in 10 do. These are Level Up scores, not a standardized reading test.
+            arrive; the late date is where 8 in 10 do. These are Level Up scores, not a standardized reading test{goal === "grade" ? ", and the grade levels are rough labels" : ""}.
           </p>
         </>
       )}

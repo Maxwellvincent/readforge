@@ -7,7 +7,8 @@
 // What it assumes: accuracy stays where it is, minus a small dip each time the
 // questions step up a level. Because ability is held still, the projected climb is
 // the score catching up with how well you already read, and it levels off there.
-// Passing that level (settle, below) is what real improvement looks like.
+// Staying above that level (settle, below) is what real improvement looks like;
+// a single score can pop over it by luck.
 import type { HistoryDay, SkillState } from "./store";
 import { difficultyFor, GRADE_BANDS, LEVEL_SKILLS, nextScore, RANKS, type LevelSkillId } from "./skills";
 
@@ -68,7 +69,7 @@ export interface OverallProjection {
   gainDays: number | null;
   /**
    * Where the score levels off if you read exactly as well as you do now. The climb
-   * up to it is the score catching up with you; passing it is real improvement.
+   * up to it is the score catching up with you; staying above it is real improvement.
    * days is null when it's still moving after a year.
    */
   settle: { score: number; days: number | null };
