@@ -1,5 +1,6 @@
 import { askJSON } from "@/lib/training/ai";
 import { SKILL_BY_ID, type LevelSkillId } from "./skills";
+import { answerIndex, choiceList, questionList } from "./normalize";
 
 export interface LevelQuestion {
   passage?: string;
@@ -24,11 +25,23 @@ Exactly 4 choices, one clearly best answer. Explanations: 1-2 sentences on why t
 ${avoid.length ? `Do not repeat these questions:\n${avoid.slice(-15).map((q) => `- ${q.slice(0, 100)}`).join("\n")}` : ""}
 
 Return JSON: [{ ${skill.passage ? `"passage": "...", ` : ""}"question": "...", "choices": ["...","...","...","..."], "answer": <0-3>, "explanation": "..." }]`;
-  const raw = await askJSON<LevelQuestion[]>(prompt, 900 * count);
-  const list = Array.isArray(raw) ? raw : [];
-  return list
-    .filter((q) => q && typeof q.question === "string" && Array.isArray(q.choices) && q.choices.length === 4 && Number.isInteger(q.answer) && q.answer >= 0 && q.answer < 4)
-    .map((q) => ({ ...q, difficulty, passage: skill.passage ? q.passage : undefined }))
+  const raw = await askJSON<unknown>(prompt, 900 * count);
+  return questionList(raw)
+    .map((q): LevelQuestion | null => {
+      const choices = choiceList(q.choices ?? q.options);
+      const answer = choices ? answerIndex(q, choices) : null;
+      const question = String(q.question ?? q.stem ?? "").trim();
+      if (!choices || answer === null || !question) return null;
+      return {
+        question,
+        choices,
+        answer,
+        explanation: String(q.explanation ?? ""),
+        difficulty,
+        passage: skill.passage && typeof q.passage === "string" ? q.passage : undefined,
+      };
+    })
+    .filter((q): q is LevelQuestion => !!q)
     .map(shuffleChoices);
 }
 

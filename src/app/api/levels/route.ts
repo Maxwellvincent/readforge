@@ -32,7 +32,9 @@ export async function POST(request: Request) {
       if (!SKILL_BY_ID[skill]) return Response.json({ error: "Unknown skill" }, { status: 400 });
       const state = await getState(user.uid, skill);
       const difficulty = difficultyFor(state.score);
-      return Response.json({ difficulty, questions: await generateQuestions(skill, difficulty, 5, state.recent) });
+      const questions = await generateQuestions(skill, difficulty, 5, state.recent);
+      if (!questions.length) return Response.json({ error: "The AI didn't return usable questions. Try again." }, { status: 502 });
+      return Response.json({ difficulty, questions });
     }
     if (body.action === "answer") {
       if (!SKILL_BY_ID[skill]) return Response.json({ error: "Unknown skill" }, { status: 400 });
@@ -40,12 +42,19 @@ export async function POST(request: Request) {
     }
     if (body.action === "placement") {
       const skills = LEVEL_SKILLS.filter((s) => s.area === (body.area as AreaId));
-      const sets = await Promise.all(
+      // One slow or unreadable reply shouldn't sink the whole test.
+      const settled = await Promise.allSettled(
         skills.map(async (s) => {
           const [easy, hard] = await Promise.all([generateQuestions(s.id, 2, 1), generateQuestions(s.id, 4, 1)]);
           return { skill: s.id, easy: easy[0] ?? null, hard: hard[0] ?? null };
         })
       );
+      settled.forEach((r) => r.status === "rejected" && console.error("Placement skill failed:", r.reason));
+      const sets = settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+      if (!sets.some((x) => x.easy && x.hard)) {
+        const why = settled.find((r): r is PromiseRejectedResult => r.status === "rejected")?.reason;
+        return Response.json({ error: why instanceof Error ? why.message : "The AI didn't return usable questions. Try again." }, { status: 502 });
+      }
       return Response.json({ sets: sets.filter((s) => s.easy && s.hard) });
     }
     if (body.action === "placed") {
