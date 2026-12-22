@@ -2,6 +2,7 @@ import { adminDb } from "@/lib/firebase/admin";
 import { askJSON } from "@/lib/training/ai";
 import { SKILL_BY_ID, type LevelSkillId } from "@/lib/levels/skills";
 import type { GrammarLesson } from "@/types";
+import { answerIndex, choiceList, questionList } from "@/lib/levels/normalize";
 
 /**
  * Adaptive Cambridge practice: endless questions on one lesson's idea, pitched
@@ -108,35 +109,26 @@ ${avoid.length ? `Do not repeat these:\n${avoid.slice(-12).map((q) => `- ${q.sli
 
 Return JSON: [{"sourceIndex": <0-${real.length}>, "sentence": "...", "question": "...", "choices": ["...","...","...","..."], "answer": <0-3>, "explanation": "...", "hint": "..."}]`;
 
-  const raw = await askJSON<Record<string, unknown>[]>(prompt, 700 * count + 400);
-  const list = Array.isArray(raw) ? raw : [];
+  const raw = await askJSON<unknown>(prompt, 700 * count + 400);
   const stamp = Date.now().toString(36);
-  return list
-    .filter(
-      (q) =>
-        q &&
-        typeof q.sentence === "string" &&
-        typeof q.question === "string" &&
-        Array.isArray(q.choices) &&
-        q.choices.length === 4 &&
-        Number.isInteger(q.answer) &&
-        (q.answer as number) >= 0 &&
-        (q.answer as number) < 4,
-    )
-    .map((q, i) => {
-      const src = Number(q.sourceIndex);
-      const order = shuffle([0, 1, 2, 3]);
-      const choices = (q.choices as unknown[]).map(String);
-      return {
+  return questionList(raw).flatMap((q, i) => {
+    const choices = choiceList(q.choices ?? q.options);
+    const answer = choices ? answerIndex(q, choices) : null;
+    if (!choices || answer === null || typeof q.sentence !== "string" || typeof q.question !== "string") return [];
+    const src = Number(q.sourceIndex);
+    const order = shuffle([0, 1, 2, 3]);
+    return [
+      {
         id: `${stamp}-${i}`,
-        sentence: String(q.sentence),
-        question: String(q.question),
+        sentence: q.sentence,
+        question: q.question,
         choices: order.map((k) => choices[k]),
-        answer: order.indexOf(q.answer as number),
+        answer: order.indexOf(answer),
         explanation: String(q.explanation ?? ""),
         hint: String(q.hint ?? ""),
         source: src >= 1 && src <= real.length ? real[src - 1].source : null,
         difficulty,
-      };
-    });
+      },
+    ];
+  });
 }

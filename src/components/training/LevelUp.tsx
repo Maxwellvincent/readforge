@@ -540,7 +540,19 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
       )}
 
       <Panel>
-        {!q ? (
+        {!q && !loading ? (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-muted-foreground">No questions came back that time.</p>
+            <PrimaryButton
+              onClick={() => {
+                setError(null);
+                refill();
+              }}
+            >
+              Try again
+            </PrimaryButton>
+          </div>
+        ) : !q ? (
           <p className="text-sm text-muted-foreground">Writing questions at your level…</p>
         ) : (
           <>
@@ -572,12 +584,29 @@ function Placement({ area, onDone }: { area: AreaId; onDone: () => void }) {
   const [answers, setAnswers] = useState<boolean[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     api<{ sets: PlacementSet[] }>("/api/levels", { action: "placement", area })
-      .then((d) => setSets(d.sets))
-      .catch((e) => setError(e instanceof Error ? e.message : "Couldn't build the placement test"));
-  }, [area]);
+      .then((d) => {
+        setSets(d.sets);
+        setFailed(!d.sets.length);
+      })
+      .catch((e) => {
+        setError(e instanceof Error ? e.message : "Couldn't build the placement test");
+        setFailed(true);
+      });
+  }, [area, attempt]);
+
+  const retry = () => {
+    setError(null);
+    setFailed(false);
+    setSets(null);
+    setI(0);
+    setAnswers([]);
+    setAttempt((a) => a + 1);
+  };
 
   const items = (sets ?? []).flatMap((s) => [
     { skill: s.skill, q: s.easy },
@@ -617,7 +646,12 @@ function Placement({ area, onDone }: { area: AreaId; onDone: () => void }) {
       </p>
       <ErrorBox message={error} />
       <Panel>
-        {!sets ? (
+        {failed ? (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-muted-foreground">No questions came back that time.</p>
+            <PrimaryButton onClick={retry}>Try again</PrimaryButton>
+          </div>
+        ) : !sets ? (
           <p className="text-sm text-muted-foreground">Building your placement test… (about 20 seconds)</p>
         ) : !item ? (
           <p className="text-sm text-muted-foreground">{saving ? "Saving your starting levels…" : "No questions came back. Try again."}</p>
