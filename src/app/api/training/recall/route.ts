@@ -35,9 +35,9 @@ export async function POST(request: Request) {
       kind: "delayed",
     });
 
-    await completeRecall(user.uid, item, grade.score, seconds ?? null, grade.errorTags);
+    const next = await completeRecall(user.uid, item.id, grade.score, seconds ?? null, grade.errorTags);
 
-    return Response.json({ grade, sourceText: item.sourceText });
+    return Response.json({ grade, sourceText: item.sourceText, next });
   } catch (err) {
     return serverError(err, "Recall grade error");
   }

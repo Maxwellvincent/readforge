@@ -8,6 +8,7 @@
 // Rows are returned in the snake_case shape the training UI already uses.
 import { Timestamp } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
+import { nextCheck, toStage, type RecallStage } from "./recallSchedule";
 import type { AttemptRow } from "./stats";
 
 function userRef(uid: string) {
@@ -63,7 +64,9 @@ export interface RecallSummary {
   prompt: string;
   domain: string;
   due_at: string;
+  /** When the material was first learned, not when this check was queued. */
   created_at: string;
+  stage: RecallStage;
 }
 
 /**
@@ -89,7 +92,8 @@ export async function listDueRecall(uid: string, limit = 20): Promise<RecallSumm
         prompt: x.prompt,
         domain: x.domain ?? "nonmedical",
         due_at: iso(x.dueAt) ?? "",
-        created_at: iso(x.createdAt) ?? "",
+        created_at: iso(x.learnedAt ?? x.createdAt) ?? "",
+        stage: toStage(x.stage),
       };
     });
 }
@@ -101,8 +105,6 @@ export async function getRecallItem(uid: string, id: string) {
   const x = snap.data() ?? {};
   return {
     id: snap.id,
-    sessionId: (x.sessionId as string) ?? null,
-    domain: (x.domain as string) ?? "nonmedical",
     sourceText: x.sourceText as string,
     ideaUnits: x.ideaUnits as unknown,
   };
@@ -139,28 +141,58 @@ function attemptDoc(
   };
 }
 
-/** Mark a recall item done and record its delayed-recall attempt, atomically. */
+/**
+ * Mark a recall item done, record its attempt and, for lecture sections,
+ * queue the next check (a week, then a month). Runs in a transaction so a
+ * double submit can't score twice or queue two follow-ups.
+ */
 export async function completeRecall(
   uid: string,
-  item: { id: string; sessionId: string | null; domain: string },
+  id: string,
   score: number,
   seconds: number | null,
   errorTags: string[]
-) {
+): Promise<{ stage: RecallStage; due_at: string } | null> {
   const ref = userRef(uid);
-  const batch = adminDb().batch();
-  batch.update(ref.collection("recallItems").doc(item.id), {
-    completedAt: Timestamp.now(),
-    score,
+  const items = ref.collection("recallItems");
+  return adminDb().runTransaction(async (tx) => {
+    const snap = await tx.get(items.doc(id));
+    const x = snap.data();
+    if (!x || x.completedAt) return null;
+    const session = x.sessionId
+      ? await tx.get(ref.collection("trainingSessions").doc(x.sessionId))
+      : null;
+
+    const now = Timestamp.now();
+    const stage = toStage(x.stage);
+    tx.update(snap.ref, { completedAt: now, score });
+    tx.set(
+      ref.collection("skillAttempts").doc(),
+      attemptDoc(
+        // Later checks are a separate skill so next-day retention stays comparable.
+        { skill: stage === 1 ? "delayed_recall" : "long_recall", score, hints_used: 0, seconds, error_tags: errorTags },
+        { mode: "recall", domain: x.domain ?? "nonmedical", sessionId: x.sessionId ?? null }
+      )
+    );
+
+    const next = session?.data()?.mode === "lecture" ? nextCheck(stage, now.toDate()) : null;
+    if (!next) return null;
+    tx.set(items.doc(), {
+      sessionId: x.sessionId,
+      domain: x.domain ?? "nonmedical",
+      title: x.title,
+      prompt: x.prompt,
+      sourceText: x.sourceText,
+      ideaUnits: x.ideaUnits,
+      stage: next.stage,
+      learnedAt: x.learnedAt ?? x.createdAt,
+      dueAt: Timestamp.fromDate(next.dueAt),
+      completedAt: null,
+      score: null,
+      createdAt: now,
+    });
+    return { stage: next.stage, due_at: next.dueAt.toISOString() };
   });
-  batch.set(
-    ref.collection("skillAttempts").doc(),
-    attemptDoc(
-      { skill: "delayed_recall", score, hints_used: 0, seconds, error_tags: errorTags },
-      { mode: "recall", domain: item.domain, sessionId: item.sessionId }
-    )
-  );
-  await batch.commit();
 }
 
 export interface RecallIn {
@@ -171,7 +203,7 @@ export interface RecallIn {
   due_in_hours?: number;
 }
 
-/** Save a finished session with its attempts and next-day recall items. */
+/** Save a finished session with its attempts and its first memory checks. */
 export async function saveSession(
   uid: string,
   body: {

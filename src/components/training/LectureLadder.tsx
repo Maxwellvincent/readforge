@@ -304,7 +304,7 @@ export function LectureLadder() {
                 ))}
               </div>
               <p className="text-xs text-muted-foreground mt-3">
-                Read at {wpm(wordCount(section?.text ?? ""), readSeconds)} wpm · peeked {peeks}× · queued for 24h recall.
+                Read at {wpm(wordCount(section?.text ?? ""), readSeconds)} wpm · peeked {peeks}× · memory checks in about a day, a week and a month.
               </p>
               {sectionMode === "quick" && sectionWeak && ladder && (
                 <div className="mt-4 flex flex-wrap items-center gap-3">
