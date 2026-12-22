@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Telescope } from "lucide-react";
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { HistoryDay, SkillState } from "@/lib/levels/store";
-import { AREAS, GRADE_BANDS, gradeFor, rankFor, RANKS, SKILL_BY_ID, type AreaId, type LevelSkillId } from "@/lib/levels/skills";
+import { AREAS, rankFor, RANKS, SCORE_RULE, SKILL_BY_ID, type AreaId, type LevelSkillId } from "@/lib/levels/skills";
 import {
   MIN_PACE_DAYS,
   MIN_PRACTICE_DAYS,
@@ -14,7 +14,6 @@ import {
   recentPractice,
   startedSkills,
   VISIBLE_GAIN,
-  type Goal,
   type OverallProjection,
   type Range,
   type SkillProjection,
@@ -28,7 +27,7 @@ const SOONEST = 5;
 
 type Tab = "soonest" | AreaId;
 
-/** Where your scores are heading: next rank or grade, overall and per skill, as ranges. */
+/** Where your scores are heading: next rank, overall and per skill, as ranges. */
 export function GrowthProjection({
   history,
   states,
@@ -39,7 +38,6 @@ export function GrowthProjection({
   onPractice: (skill: LevelSkillId) => void;
 }) {
   const [today] = useState(() => new Date());
-  const [goal, setGoal] = useState<Goal>("rank");
   const [picked, setPicked] = useState<number | "mine" | null>(null);
   const [tab, setTab] = useState<Tab>("soonest");
 
@@ -47,8 +45,11 @@ export function GrowthProjection({
   const choice = picked ?? (practice.pace !== null ? "mine" : 10);
   const own = choice === "mine" && practice.pace !== null;
   const perDay = choice === "mine" ? (practice.pace ?? 10) : choice;
-  const overall = useMemo(() => projectOverall(states, practice, goal, perDay, own), [states, practice, goal, perDay, own]);
-  const skills = useMemo(() => projectSkills(states, practice, goal, perDay, own), [states, practice, goal, perDay, own]);
+  const overall = useMemo(() => projectOverall(states, practice, perDay, own), [states, practice, perDay, own]);
+  const skills = useMemo(() => projectSkills(states, practice, perDay, own), [states, practice, perDay, own]);
+
+  // Scores from before a rule change aren't on the same scale, so the chart starts after it.
+  const scored = history.filter((h) => h.rule === SCORE_RULE);
 
   if (!startedSkills(states).length) return null;
 
@@ -63,20 +64,9 @@ export function GrowthProjection({
 
   return (
     <Panel className="mb-6">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-        <h2 className="font-semibold flex items-center gap-2">
-          <Telescope className="w-4 h-4" /> What&apos;s ahead
-        </h2>
-        <Segmented
-          label="Project toward"
-          value={goal}
-          onChange={setGoal}
-          options={[
-            { value: "rank", label: "Next rank" },
-            { value: "grade", label: "Next grade level" },
-          ]}
-        />
-      </div>
+      <h2 className="font-semibold flex items-center gap-2 mb-3">
+        <Telescope className="w-4 h-4" /> What&apos;s ahead
+      </h2>
 
       {!overall ? (
         <>
@@ -85,7 +75,7 @@ export function GrowthProjection({
             in any skill and your forecast
             appears here. Placement tests set your starting line, so they don&apos;t count as growth.
           </p>
-          {history.length > 1 && <GrowthChart history={history} overall={null} goal={goal} today={today} />}
+          {scored.length > 1 && <GrowthChart history={scored} overall={null} today={today} />}
         </>
       ) : (
         <>
@@ -110,7 +100,7 @@ export function GrowthProjection({
           <div className="grid sm:grid-cols-3 gap-3 mb-4">
             <Tile
               label={overall.target ? `Overall: ${overall.target.name}` : "Overall"}
-              value={overall.target ? when(overall.days) : goal === "rank" ? "Top rank" : "Top grade level"}
+              value={overall.target ? when(overall.days) : "Top rank"}
               note={overall.target ? `From ${overall.now} to ${overall.target.min} points` : `${overall.now}/100`}
             />
             <Tile
@@ -124,7 +114,7 @@ export function GrowthProjection({
             />
             <Tile
               label="Levels off near"
-              value={`${overall.settle.score} (${goal === "rank" ? rankFor(overall.settle.score).name : gradeFor(overall.settle.score).label})`}
+              value={`${overall.settle.score} (${rankFor(overall.settle.score).name})`}
               note={
                 overall.settle.score < overall.now - 2
                   ? "Your score is a little ahead of your recent accuracy, so expect a dip first."
@@ -137,15 +127,15 @@ export function GrowthProjection({
             />
           </div>
 
-          <GrowthChart history={history} overall={overall} goal={goal} today={today} />
+          <GrowthChart history={scored} overall={overall} today={today} />
 
           <SkillTable rows={skills} tab={tab} onTab={setTab} when={when} onPractice={onPractice} />
 
           <p className="text-xs text-muted-foreground mt-4">
             Based on your last {practice.answered} answers ({Math.round((practice.correct / practice.answered) * 100)}% right)
             {own ? " and the skills you usually practice" : `, with ${perDay} questions a day split evenly across the skills you've started`}. It assumes your
-            accuracy holds, with a small dip as questions get harder, so getting better gets you there sooner. The early date is where 2 in 10 simulated runs
-            arrive; the late date is where 8 in 10 do. These are Level Up scores, not a standardized reading test{goal === "grade" ? ", and the grade levels are rough labels" : ""}.
+            accuracy holds, dipping a little as questions get harder, so getting better gets you there sooner. The early date is where 2 in 10 simulated runs
+            arrive; the late date is where 8 in 10 do. These are Level Up scores, not a standardized reading test.
           </p>
         </>
       )}
@@ -198,7 +188,7 @@ interface Point {
 }
 
 /** Real history as a solid line; the projection as a dashed line inside its likely range. */
-function GrowthChart({ history, overall, goal, today }: { history: HistoryDay[]; overall: OverallProjection | null; goal: Goal; today: Date }) {
+function GrowthChart({ history, overall, today }: { history: HistoryDay[]; overall: OverallProjection | null; today: Date }) {
   const now = Date.parse(`${today.toISOString().slice(0, 10)}T00:00:00Z`);
   const points: Point[] = history.map((h) => ({ t: Date.parse(`${h.day}T00:00:00Z`), actual: h.overall }));
   if (overall) {
@@ -209,8 +199,7 @@ function GrowthChart({ history, overall, goal, today }: { history: HistoryDay[];
   }
   const top = Math.max(...points.map((p) => p.band?.[1] ?? p.actual ?? 0));
   const bottom = Math.min(...points.map((p) => p.band?.[0] ?? p.actual ?? 0));
-  const steps = goal === "rank" ? RANKS : GRADE_BANDS.map((g) => ({ min: g.min, name: g.label }));
-  const lines = steps.filter((s) => s.min > bottom && s.min <= Math.min(100, top + 8));
+  const lines = RANKS.filter((s) => s.min > bottom && s.min <= Math.min(100, top + 8));
   const fmt = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 
   return (
@@ -256,7 +245,7 @@ function GrowthChart({ history, overall, goal, today }: { history: HistoryDay[];
               stroke="var(--muted-foreground)"
               strokeWidth={1.5}
               strokeDasharray="6 4"
-              label={{ value: `${l.name} ${l.min}`, position: "insideBottomRight", fontSize: 12, fill: "var(--muted-foreground)" }}
+              label={{ value: `${l.name} ${l.min}`, position: "insideBottomLeft", fontSize: 12, fill: "var(--muted-foreground)" }}
             />
           ))}
           <Line dataKey="mid" stroke="var(--sky-ink)" strokeWidth={2} strokeDasharray="3 4" dot={false} isAnimationActive={false} />
@@ -351,7 +340,7 @@ function SkillOutlook({ row: r, when }: { row: SkillProjection; when: (r: Range)
   return (
     <span className="sm:text-right">
       <span className="font-medium text-foreground">{r.days ? when(r.days) : "Not in your recent practice"}</span>{" "}
-      <span className={muted}>{last === null ? `${first}+ questions` : first === last ? `about ${first} questions` : `${first} to ${last} questions`}</span>
+      <span className={muted}>{last === null ? `${first}+ questions` : first === last ? `about ${first} ${first === 1 ? "question" : "questions"}` : `${first} to ${last} questions`}</span>
     </span>
   );
 }

@@ -13,7 +13,7 @@ import {
   MASTERED,
   nextScore,
   rankFor,
-  gradeFor,
+  SCORE_RULE,
   SKILL_BY_ID,
   type AreaId,
   type LevelSkillId,
@@ -63,6 +63,9 @@ export function LevelUp() {
   const started = states ? Object.values(states).filter((s) => s.placed || s.answered > 0) : [];
   const overall = started.length ? Math.round(started.reduce((a, s) => a + s.score, 0) / started.length) : 0;
   const rank = rankFor(overall);
+  // Days scored under an older rule can't be compared with today's.
+  const scored = history.filter((h) => h.rule === SCORE_RULE);
+  const rescored = started.some((s) => s.prior && s.prior.score !== s.score) && scored.length <= 7;
   const mastered = started.filter((s) => s.score >= MASTERED).length;
 
   return (
@@ -73,6 +76,16 @@ export function LevelUp() {
         icon={<TrendingUp className="w-6 h-6 text-orange-400" />}
       />
       <ErrorBox message={error} />
+
+      {rescored && (
+        <Panel className="mb-6">
+          <p className="font-semibold">Your scores were recalculated</p>
+          <p className="text-sm text-muted-foreground mt-1">
+            The old scoring let lucky guesses push you up. Your same answers were scored again under a stricter rule, so most scores are lower. You didn&apos;t
+            get worse. To climb now, you need to get more than about 55% right, rising to 80% near the top.
+          </p>
+        </Panel>
+      )}
 
       <div className="grid sm:grid-cols-3 gap-3 mb-6">
         <Panel className="p-5">
@@ -85,11 +98,12 @@ export function LevelUp() {
           </p>
         </Panel>
         <Panel className="p-5">
-          <p className="text-xs text-muted-foreground">Reading grade level</p>
-          <p className="text-2xl font-bold">{started.length ? gradeFor(overall).label : "—"}</p>
+          <p className="text-xs text-muted-foreground">Overall score</p>
+          <p className="text-2xl font-bold">
+            {started.length ? overall : "—"} <span className="text-base text-muted-foreground font-normal">/ 100</span>
+          </p>
           <p className="text-xs text-muted-foreground">
-            overall {overall}/100 from {started.length} skills
-            {started.length > 0 && gradeFor(overall).next ? ` · ${gradeFor(overall).toNext} to ${gradeFor(overall).next}` : ""}
+            average of {started.length} {started.length === 1 ? "skill" : "skills"}
           </p>
         </Panel>
         <Panel className="p-5">
@@ -103,7 +117,7 @@ export function LevelUp() {
 
       {states && <GrowthProjection history={history} states={states} onPractice={(skill) => setView({ kind: "practice", skill })} />}
 
-      {states && history.length > 0 && <WeeklyReport history={history} states={states} onPractice={(skill) => setView({ kind: "practice", skill })} />}
+      {states && scored.length > 0 && <WeeklyReport history={scored} states={states} onPractice={(skill) => setView({ kind: "practice", skill })} />}
 
       {!states ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
@@ -164,8 +178,7 @@ function WeeklyReport({
         <p className="font-semibold">{sinceStart ? "Since you started" : "This week"}</p>
         <p className="text-sm text-muted-foreground">
           Overall {overallThen} → <span className="font-semibold text-foreground">{overallNow}</span> ({overallNow - overallThen >= 0 ? "+" : ""}
-          {overallNow - overallThen}) · {gradeFor(overallThen).label}
-          {gradeFor(overallNow).label !== gradeFor(overallThen).label ? ` → ${gradeFor(overallNow).label}` : ""} ·{" "}
+          {overallNow - overallThen}) ·{" "}
           {rankFor(overallNow).name}
         </p>
       </div>
@@ -221,7 +234,7 @@ function ReportColumn({ title, empty, children }: { title: string; empty: string
   );
 }
 
-/** One tab per area, each with its own grade level, so the page never becomes a long scroll. */
+/** One tab per area, each with its own rank, so the page never becomes a long scroll. */
 function AreaTabs({
   states,
   onPractice,
@@ -253,7 +266,7 @@ function AreaTabs({
               className={cn("px-3 py-1.5 rounded-lg text-left", areaId === a.id ? "bg-orange-400/15 text-orange-600" : "text-muted-foreground")}
             >
               <span className="block">{a.label}</span>
-              <span className="block text-xs opacity-80">{sm.avg === null ? "not placed" : `${gradeFor(sm.avg).label} · ${rankFor(sm.avg).name}`}</span>
+              <span className="block text-xs opacity-80">{sm.avg === null ? "not placed" : `${rankFor(sm.avg).name} · ${sm.avg}`}</span>
             </button>
           );
         })}
@@ -264,8 +277,8 @@ function AreaTabs({
           <p className="font-semibold">{area.label}</p>
           <p className="text-xs text-muted-foreground">
             {avg === null
-              ? "Take the placement test to get a grade level here."
-              : `${gradeFor(avg).label} level (${avg}/100)${gradeFor(avg).next ? ` · ${gradeFor(avg).toNext} points to ${gradeFor(avg).next}` : ""}`}
+              ? "Take the placement test to get ranked here."
+              : `${rankFor(avg).name} (${avg}/100)${rankFor(avg).next ? ` · ${rankFor(avg).toNext} points to ${rankFor(avg).next}` : ""}`}
           </p>
         </div>
         {!placed && (
@@ -293,7 +306,7 @@ function AreaTabs({
               <p className="text-xs text-muted-foreground mt-0.5">{s.blurb}</p>
               <ScoreBar score={st.score} />
               <p className="text-xs text-muted-foreground mt-1">
-                {gradeFor(st.score).label} · {rankFor(st.score).name} · {st.answered} answered
+                {rankFor(st.score).name} · {st.answered} answered
                 {st.answered > 0 && ` · ${Math.round((st.correct / st.answered) * 100)}% right`}
               </p>
               {SKILL_MODULES[s.id] && (
@@ -808,7 +821,7 @@ function Placement({ area, onDone }: { area: AreaId; onDone: () => void }) {
       </button>
       <h1 className="text-2xl font-bold">Placement: {label}</h1>
       <p className="text-sm text-muted-foreground mb-5">
-        Two questions per skill, one easier and one harder. This sets your starting score; practice moves it from there.
+        Two questions per skill, one easier and one harder. Two questions can be luck, so everyone starts at Genin or below and earns the rest in practice.
       </p>
       <ErrorBox message={error} />
       <Panel>

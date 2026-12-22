@@ -1,16 +1,16 @@
-// Projects when Level Up scores should reach the next rank or grade level.
+// Projects when Level Up scores should reach the next rank.
 // Client-safe. Plays many simulated futures through the real score rule
 // (nextScore), so shrinking gains and costlier misses near the top are included.
 //
 // What it is built from: answers given in the last WINDOW_DAYS. Placement sets a
 // starting score but has no answers behind it, so it never counts as growth.
-// What it assumes: accuracy stays where it is, minus a small dip each time the
-// questions step up a level. Because ability is held still, the projected climb is
+// What it assumes: accuracy stays where it is, a little lower each time the
+// questions step up a level and a little higher when they step down. Because ability is held still, the projected climb is
 // the score catching up with how well you already read, and it levels off there.
 // Staying above that level (settle, below) is what real improvement looks like;
 // a single score can pop over it by luck.
 import type { HistoryDay, SkillState } from "./store";
-import { difficultyFor, GRADE_BANDS, LEVEL_SKILLS, nextScore, RANKS, type LevelSkillId } from "./skills";
+import { difficultyFor, LEVEL_SKILLS, nextScore, RANKS, type LevelSkillId } from "./skills";
 
 export const WINDOW_DAYS = 28;
 export const MIN_SKILL_ANSWERS = 10;
@@ -25,11 +25,11 @@ const HORIZON_DAYS = 365;
 const CHART_DAYS = 84;
 const MAX_QUESTIONS = 600;
 const RUNS = 300;
-const MAX_DIP = 0.08; // accuracy lost per question level climbed: 0 to this
+// Accuracy lost per question level climbed (and regained per level down). A guess, not measured.
+const MIN_DIP = 0.02;
+const MAX_DIP = 0.1;
 const POOL_WEIGHT = 6; // how many answers' worth of "your overall accuracy" each skill starts with
 const GUESS = 0.25; // four choices
-
-export type Goal = "rank" | "grade";
 
 export interface Target {
   name: string;
@@ -81,10 +81,8 @@ const isStarted = (s: SkillState | undefined): s is SkillState => !!s && (s.plac
 
 export const startedSkills = (states: Record<string, SkillState>) => LEVEL_SKILLS.map((s) => states[s.id]).filter(isStarted);
 
-export function nextTarget(score: number, goal: Goal): Target | null {
-  if (goal === "rank") return RANKS.find((r) => r.min > score) ?? null;
-  const g = GRADE_BANDS.find((b) => b.min > score);
-  return g ? { name: g.label, min: g.min } : null;
+export function nextTarget(score: number): Target | null {
+  return RANKS.find((r) => r.min > score) ?? null;
 }
 
 /** What you actually answered in the last few weeks. `today` is YYYY-MM-DD in UTC, like the history rows. */
@@ -156,12 +154,14 @@ function drawAccuracy(p: { answered: number; correct: number }, pooled: number, 
   return a / (a + b);
 }
 
+const drawDip = (rand: () => number) => MIN_DIP + rand() * (MAX_DIP - MIN_DIP);
+
 /** A simulated learner on one skill: call it once per question to get the new score. */
 function learner(score: number, accuracy: number, dip: number, rand: () => number) {
   const startLevel = difficultyFor(score);
   let s = score;
   return () => {
-    const p = Math.max(GUESS, accuracy - dip * Math.max(0, difficultyFor(s) - startLevel));
+    const p = Math.max(GUESS, Math.min(0.98, accuracy - dip * (difficultyFor(s) - startLevel)));
     s = nextScore(s, rand() < p);
     return s;
   };
@@ -194,7 +194,7 @@ function dailyRates(started: SkillState[], practice: Practice, perDay: number, o
   );
 }
 
-export function projectSkills(states: Record<string, SkillState>, practice: Practice, goal: Goal, perDay: number, ownMix: boolean): SkillProjection[] {
+export function projectSkills(states: Record<string, SkillState>, practice: Practice, perDay: number, ownMix: boolean): SkillProjection[] {
   const started = startedSkills(states);
   const rates = dailyRates(started, practice, perDay, ownMix);
   const pooled = practice.answered ? practice.correct / practice.answered : 0.5;
@@ -202,13 +202,13 @@ export function projectSkills(states: Record<string, SkillState>, practice: Prac
   return started.map((st, i) => {
     const seen = practice.bySkill[st.skill] ?? { answered: 0, correct: 0 };
     const row = { skill: st.skill, score: st.score, answered: seen.answered, accuracy: seen.answered ? seen.correct / seen.answered : null };
-    const target = nextTarget(st.score, goal);
+    const target = nextTarget(st.score);
     if (!target) return { ...row, status: "top" };
     if (seen.answered < MIN_SKILL_ANSWERS) return { ...row, status: "need-data", target, more: MIN_SKILL_ANSWERS - seen.answered };
 
     const rand = rng(1000 + i);
     const hits = Array.from({ length: RUNS }, () => {
-      const answer = learner(st.score, drawAccuracy(seen, pooled, rand), rand() * MAX_DIP, rand);
+      const answer = learner(st.score, drawAccuracy(seen, pooled, rand), drawDip(rand), rand);
       for (let q = 1; q <= MAX_QUESTIONS; q++) if (answer() >= target.min) return q;
       return null;
     });
@@ -229,7 +229,6 @@ export function projectSkills(states: Record<string, SkillState>, practice: Prac
 export function projectOverall(
   states: Record<string, SkillState>,
   practice: Practice,
-  goal: Goal,
   perDay: number,
   ownMix: boolean
 ): OverallProjection | null {
@@ -238,7 +237,7 @@ export function projectOverall(
   const rates = dailyRates(started, practice, perDay, ownMix);
   const pooled = practice.correct / practice.answered;
   const now = Math.round(started.reduce((a, s) => a + s.score, 0) / started.length);
-  const target = nextTarget(now, goal);
+  const target = nextTarget(now);
 
   const rand = rng(7);
   const byDay = Array.from({ length: HORIZON_DAYS + 1 }, () => new Float64Array(RUNS));
@@ -246,7 +245,7 @@ export function projectOverall(
   for (let r = 0; r < RUNS; r++) {
     const scores = started.map((s) => s.score);
     const learners = started.map((s) =>
-      learner(s.score, drawAccuracy(practice.bySkill[s.skill] ?? { answered: 0, correct: 0 }, pooled, rand), rand() * MAX_DIP, rand)
+      learner(s.score, drawAccuracy(practice.bySkill[s.skill] ?? { answered: 0, correct: 0 }, pooled, rand), drawDip(rand), rand)
     );
     // Random head starts, so skills on slow rates don't all move on the same day.
     const owed = rates.map(() => rand());

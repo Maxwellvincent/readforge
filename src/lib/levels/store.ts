@@ -1,6 +1,6 @@
 // Level Up storage: users/{uid}/levels/{skillId} and users/{uid}/levelHistory/{YYYY-MM-DD}.
 import { adminDb } from "@/lib/firebase/admin";
-import { LEVEL_SKILLS, MASTERED, nextScore, placementScore, type LevelSkillId } from "./skills";
+import { LEVEL_SKILLS, MASTERED, nextScore, placementScore, rescore, SCORE_RULE, type LevelSkillId } from "./skills";
 
 export interface SkillState {
   skill: LevelSkillId;
@@ -13,6 +13,8 @@ export interface SkillState {
   masteredAt: string | null;
   updatedAt: string;
   recent: string[]; // recent question stems, to avoid repeats
+  rule?: number; // score rule this score was earned under; missing = the first one
+  prior?: { score: number; best: number; masteredAt: string | null }; // before a re-score
 }
 
 function col(uid: string) {
@@ -20,11 +22,42 @@ function col(uid: string) {
 }
 
 function blank(skill: LevelSkillId): SkillState {
-  return { skill, score: 0, answered: 0, correct: 0, streak: 0, best: 0, placed: false, masteredAt: null, updatedAt: new Date().toISOString(), recent: [] };
+  return { skill, score: 0, answered: 0, correct: 0, streak: 0, best: 0, placed: false, masteredAt: null, updatedAt: new Date().toISOString(), recent: [], rule: SCORE_RULE };
+}
+
+/**
+ * Scores from an older rule are worked out again once, on first read. The old
+ * numbers stay on the row as `prior`, and answer counts are untouched.
+ */
+async function upgrade(uid: string) {
+  await adminDb().runTransaction(async (tx) => {
+    const snap = await tx.get(col(uid));
+    for (const d of snap.docs) {
+      const s = { ...blank(d.id as LevelSkillId), rule: undefined, ...(d.data() as Partial<SkillState>) } as SkillState;
+      if (s.rule === SCORE_RULE) continue;
+      const score = rescore(s);
+      tx.set(
+        d.ref,
+        {
+          score,
+          best: score,
+          masteredAt: score >= MASTERED ? s.masteredAt : null,
+          rule: SCORE_RULE,
+          prior: { score: s.score, best: s.best, masteredAt: s.masteredAt },
+        },
+        { merge: true }
+      );
+    }
+  });
+  await snapshot(uid);
 }
 
 export async function getStates(uid: string): Promise<Record<string, SkillState>> {
-  const snap = await col(uid).get();
+  let snap = await col(uid).get();
+  if (snap.docs.some((d) => d.data().rule !== SCORE_RULE)) {
+    await upgrade(uid);
+    snap = await col(uid).get();
+  }
   const out: Record<string, SkillState> = {};
   for (const s of LEVEL_SKILLS) out[s.id] = blank(s.id);
   snap.docs.forEach((d) => (out[d.id] = { ...blank(d.id as LevelSkillId), ...(d.data() as SkillState) }));
@@ -32,7 +65,11 @@ export async function getStates(uid: string): Promise<Record<string, SkillState>
 }
 
 export async function getState(uid: string, skill: LevelSkillId): Promise<SkillState> {
-  const d = await col(uid).doc(skill).get();
+  let d = await col(uid).doc(skill).get();
+  if (d.exists && d.data()?.rule !== SCORE_RULE) {
+    await upgrade(uid);
+    d = await col(uid).doc(skill).get();
+  }
   return d.exists ? { ...blank(skill), ...(d.data() as SkillState) } : blank(skill);
 }
 
@@ -93,6 +130,7 @@ async function snapshot(uid: string) {
     .set({
       day,
       overall,
+      rule: SCORE_RULE,
       scores: Object.fromEntries(started.map((s) => [s.skill, s.score])),
       // Running answer totals, so a weekly report can tell "practised but stuck" from "not practised".
       answered: Object.fromEntries(started.map((s) => [s.skill, s.answered])),
@@ -103,6 +141,7 @@ async function snapshot(uid: string) {
 export interface HistoryDay {
   day: string;
   overall: number;
+  rule?: number; // days from different rules can't be compared
   scores: Record<string, number>;
   answered?: Record<string, number>;
   correct?: Record<string, number>;

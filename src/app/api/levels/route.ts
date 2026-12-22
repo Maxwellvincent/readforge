@@ -12,7 +12,8 @@ export async function GET() {
   const { user } = await requireUser();
   if (!user) return unauthorized();
   try {
-    const [states, history, toLearn] = await Promise.all([getStates(user.uid), getHistory(user.uid), listToLearn(user.uid).catch(() => [])]);
+    const states = await getStates(user.uid); // may re-score older rows, which also writes today's history
+    const [history, toLearn] = await Promise.all([getHistory(user.uid), listToLearn(user.uid).catch(() => [])]);
     return Response.json({ states, history, toLearn });
   } catch (err) {
     return serverError(err, "Level Up error");

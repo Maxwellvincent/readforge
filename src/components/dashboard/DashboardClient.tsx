@@ -25,7 +25,7 @@ import {
   ArrowRight,
   BookA,
 } from "lucide-react";
-import { gradeFor, rankFor } from "@/lib/levels/skills";
+import { rankFor } from "@/lib/levels/skills";
 import { format } from "date-fns";
 
 import type { GrammarProgress, Profile, WpmTest } from "@/lib/db/types";
@@ -214,7 +214,7 @@ export function DashboardClient({
           {
             label: "Level Up rank",
             value: overall !== null ? rankFor(overall).name : "—",
-            sub: overall !== null ? `${overall}/100 overall${reading !== null ? ` · reads at ${gradeFor(reading).label} level` : ""}` : "Take a placement to start",
+            sub: overall !== null ? `${overall}/100 overall${reading !== null ? ` · reading: ${rankFor(reading).name}` : ""}` : "Take a placement to start",
             icon: Target,
             color: "text-[var(--rose-ink)]",
           },
