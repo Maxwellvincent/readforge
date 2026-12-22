@@ -139,6 +139,8 @@ export interface LectureSection {
   slides?: number[];
   /** Slides here with a picture, chart or diagram whose content is not in `text`. */
   visual?: number[];
+  /** Each slide's own text, in the same order as `slides` (empty for a slide with no text). */
+  parts?: string[];
 }
 
 /**
@@ -163,6 +165,7 @@ Return: [{ "title": "<short topic name>", "slides": [<slide numbers, in order>] 
       title: title.slice(0, 200),
       text: group.map(slideText).filter(Boolean).join("\n\n"),
       slides: group.map((g) => g.n),
+      parts: group.map(slideText),
       visual: group.filter((g) => g.visual).map((g) => g.n),
     };
   };

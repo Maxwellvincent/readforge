@@ -34,6 +34,7 @@ function cleanSections(list: LectureSection[]) {
     const out: LectureSection = { title: String(s.title).slice(0, 200), text: String(s.text) };
     if (Array.isArray(s.slides)) out.slides = nums(s.slides);
     if (Array.isArray(s.visual)) out.visual = nums(s.visual);
+    if (Array.isArray(s.parts) && out.slides && s.parts.length === out.slides.length) out.parts = s.parts.map((x) => String(x).slice(0, 20000));
     return out;
   });
 }
