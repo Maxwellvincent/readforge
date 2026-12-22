@@ -307,7 +307,7 @@ export function AdaptivePractice({
         </div>
       )}
 
-      {!hintsOn && <p className="text-[11px] text-muted-foreground text-center">Hints are off from Level 4. You&apos;ve outgrown them.</p>}
+      {!hintsOn && <p className="text-xs text-muted-foreground text-center">Hints are off from Level 4. You&apos;ve outgrown them.</p>}
     </div>
   );
 }

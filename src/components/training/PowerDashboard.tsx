@@ -224,7 +224,7 @@ function Metric({ label, value, hint }: { label: string; value: string; hint?: s
     <div className="bg-card border border-border rounded-xl p-4">
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="text-xl font-bold tabular-nums">{value}</p>
-      {hint && <p className="text-[11px] text-muted-foreground mt-0.5">{hint}</p>}
+      {hint && <p className="text-xs text-muted-foreground mt-0.5">{hint}</p>}
     </div>
   );
 }

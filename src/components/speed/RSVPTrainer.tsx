@@ -649,7 +649,7 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
                           {article.title}
                         </p>
                         <div className="flex items-center gap-2">
-                          <span className={`px-1.5 py-0.5 rounded text-[10px] ${levelBadgeColor(article.reading_level)}`}>
+                          <span className={`px-1.5 py-0.5 rounded text-xs ${levelBadgeColor(article.reading_level)}`}>
                             {levelLabel(article.reading_level)}
                           </span>
                           <span className="text-muted-foreground truncate">{article.source}</span>
