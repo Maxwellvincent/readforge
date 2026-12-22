@@ -5,6 +5,9 @@ import Link from "next/link";
 import { GraduationCap, Eye, Lightbulb, Upload, CheckCircle2, Zap, Layers, AlertTriangle, Trash2 } from "lucide-react";
 import type { AnswerGrade, Ladder, LectureSection, RecallGrade } from "@/lib/training/ai";
 import type { Lecture, LectureSummary } from "@/lib/training/lectures";
+import { sectionForAI } from "@/lib/training/slides";
+import { deletePdf, savePdf } from "@/lib/training/slideStore";
+import { LectureText, SlideViewer } from "./lecture/SlideViewer";
 import { SKILLS, wordCount, wpm, type Domain, type ErrorTag } from "@/lib/training/skills";
 import { cn } from "@/lib/utils";
 import {
@@ -68,6 +71,11 @@ export function LectureLadder() {
   // The saved copy of this lecture, so you can come back to it.
   const [lectureId, setLectureId] = useState<string | null>(null);
   const autoTitle = useRef("");
+  // The PDF just uploaded (also kept in this browser for later), and whether the lecture was split slide by slide.
+  const [pdfFile, setPdfFile] = useState<Blob | null>(null);
+  const [slideCount, setSlideCount] = useState<number | null>(null);
+  const [bigSlides, setBigSlides] = useState(false);
+  const [redoing, setRedoing] = useState(false);
   const session = useStopwatch(phase !== "setup" && phase !== "sections");
   const reading = useStopwatch(phase === "read");
 
@@ -111,18 +119,51 @@ export function LectureLadder() {
       if (!res.ok) throw new Error(data.error ?? "Upload failed");
       if (!Array.isArray(data.sections) || !data.sections.length) throw new Error("Couldn't split that lecture into sections. Try again, or paste the text.");
       const title = lectureTitle.trim() || (file ? titleFromFile(file.name) : "Lecture");
+      const pdf = !pasted.trim() && file && file.name.toLowerCase().endsWith(".pdf") ? file : null;
+      setPdfFile(pdf);
+      setSlideCount(data.slideCount ?? null);
+      setLectureId(null);
       setSections(data.sections);
       setLectureTitle(title);
       setDoneSections(new Set());
       setWeakSections(new Set());
       setPhase("sections");
-      api<{ id: string | null }>("/api/training/lectures", { action: "create", title, domain, sections: data.sections })
-        .then((r) => setLectureId(r.id))
+      api<{ id: string | null }>("/api/training/lectures", { action: "create", title, domain, sections: data.sections, slideCount: data.slideCount })
+        .then((r) => {
+          setLectureId(r.id);
+          if (r.id && pdf && data.slideCount) savePdf(r.id, pdf).catch(() => {});
+        })
         .catch(() => setError("Couldn't save this lecture for later, but you can still work through it now."));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload failed");
     } finally {
       setLoading(false);
+    }
+  }
+
+  /** Redo a lecture saved before slides were kept: split its PDF again, slide by slide. Progress starts over. */
+  async function redoFromPdf(f: File) {
+    if (!lectureId) return;
+    setRedoing(true);
+    setError(null);
+    try {
+      const form = new FormData();
+      form.set("file", f);
+      const res = await fetch("/api/training/lecture", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Upload failed");
+      if (!Array.isArray(data.sections) || !data.sections.length || !data.slideCount) throw new Error("Couldn't read slides from that PDF.");
+      await api("/api/training/lectures", { action: "replace", id: lectureId, sections: data.sections, slideCount: data.slideCount });
+      await savePdf(lectureId, f).catch(() => {});
+      setPdfFile(f);
+      setSlideCount(data.slideCount);
+      setSections(data.sections);
+      setDoneSections(new Set());
+      setWeakSections(new Set());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't redo that lecture");
+    } finally {
+      setRedoing(false);
     }
   }
 
@@ -132,6 +173,8 @@ export function LectureLadder() {
     try {
       const l = await api<Lecture>(`/api/training/lectures?id=${encodeURIComponent(id)}`);
       setLectureId(l.id);
+      setPdfFile(null);
+      setSlideCount(l.slideCount ?? null);
       setLectureTitle(l.title);
       setDomain(l.domain);
       setSections(l.sections);
@@ -164,7 +207,7 @@ export function LectureLadder() {
       return;
     }
     // Build questions while the student reads.
-    ladderPromise.current = api<Ladder>("/api/training/ai", { action: "buildLadder", section: sections[i] });
+    ladderPromise.current = api<Ladder>("/api/training/ai", { action: "buildLadder", section: sectionForAI(sections[i]) });
     ladderPromise.current.then(setLadder).catch((e) => setError(e.message));
     setPhase("read");
   }
@@ -192,7 +235,7 @@ export function LectureLadder() {
         const g = await api<RecallGrade>("/api/training/ai", {
           action: "gradeRecall",
           kind: "reconstruction",
-          sourceText: section.text,
+          sourceText: sectionForAI(section).text,
           ideaUnits: ladder.ideaUnits,
           answer,
         });
@@ -204,7 +247,7 @@ export function LectureLadder() {
           question: item.question,
           expected: item.expected,
           answer,
-          context: section.text,
+          context: sectionForAI(section).text,
         });
         // Each hint used costs 15 points so cued and independent scores stay honest.
         const score = Math.max(0, g.score - hintsShown * 15);
@@ -250,7 +293,7 @@ export function LectureLadder() {
           {
             title: section.title,
             prompt: `Explain "${section.title}" from memory: what it says and how the pieces connect.`,
-            source_text: section.text,
+            source_text: sectionForAI(section).text,
             idea_units: ladder.ideaUnits,
           },
         ],
@@ -271,7 +314,7 @@ export function LectureLadder() {
   }
 
   return (
-    <div className="p-8 max-w-3xl mx-auto">
+    <div className={cn("p-8 mx-auto", phase === "read" && section?.slides?.length ? "max-w-6xl" : "max-w-3xl")}>
       <PageHeader
         title="Lecture Ladder"
         subtitle="Quick pass (3 steps) for whole lectures: plain words → why → rebuild it closed-book. Full ladder (7 levels) for the sections you miss."
@@ -382,6 +425,27 @@ export function LectureLadder() {
             Quick pass the whole lecture, then go deeper only where it says something didn&apos;t land.
             {lectureId && " Your progress is saved, so you can leave and continue later."}
           </p>
+          {lectureId && !slideCount && !sections.some((s) => s.slides?.length) && (
+            <Panel className="border-amber-500/30 space-y-2">
+              <p className="text-sm">
+                This lecture was split before the app kept slide titles, bullets and the slides themselves, so some sections may
+                read as cut off. Upload its PDF again to redo it. Your progress on it starts over.
+              </p>
+              <label className={cn("inline-flex items-center gap-2 text-sm text-primary cursor-pointer hover:underline", redoing && "opacity-50 pointer-events-none")}>
+                <Upload className="w-4 h-4" /> {redoing ? "Redoing…" : "Choose the lecture PDF"}
+                <input
+                  type="file"
+                  accept=".pdf"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void redoFromPdf(f);
+                  }}
+                />
+              </label>
+              <ErrorBox message={error} />
+            </Panel>
+          )}
           {sections.map((s, i) => (
             <button
               key={i}
@@ -400,7 +464,10 @@ export function LectureLadder() {
                   ))}
                 {i + 1}. {s.title}
               </p>
-              <p className="text-xs text-muted-foreground">{wordCount(s.text)} words</p>
+              <p className="text-xs text-muted-foreground">
+                {wordCount(s.text)} words
+                {s.slides?.length ? ` · slide${s.slides.length > 1 ? "s" : ""} ${s.slides[0]}${s.slides.length > 1 ? `–${s.slides[s.slides.length - 1]}` : ""}` : ""}
+              </p>
             </button>
           ))}
           <Link href="/train" className="inline-block text-sm text-muted-foreground hover:text-foreground mt-2">
@@ -416,7 +483,23 @@ export function LectureLadder() {
             <span className="font-mono text-sm">{fmt(reading.seconds)}</span>
           </div>
           <span hidden data-capture-source={lectureTitle || "Lecture"} />
-          <p className="reading whitespace-pre-line">{section.text}</p>
+          {section.slides?.length ? (
+            <div className={cn("grid gap-6", bigSlides ? "grid-cols-1" : "lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]")}>
+              <div className={cn(!bigSlides && "lg:sticky lg:top-4 self-start")}>
+                <SlideViewer
+                  lectureId={lectureId}
+                  file={pdfFile}
+                  slides={section.slides}
+                  visual={section.visual}
+                  large={bigSlides}
+                  onToggleLarge={() => setBigSlides((b) => !b)}
+                />
+              </div>
+              <LectureText text={section.text} className="reading" />
+            </div>
+          ) : (
+            <LectureText text={section.text} className="reading" />
+          )}
           <PrimaryButton className="mt-6" onClick={doneReading}>
             Done reading
           </PrimaryButton>
@@ -460,7 +543,10 @@ export function LectureLadder() {
                     <Eye className="w-4 h-4" /> {peeking ? "Hide text" : "Look back at text"}
                   </GhostButton>
                   {peeking && (
-                    <p className="mt-3 text-sm leading-7 whitespace-pre-line bg-muted/30 rounded-xl p-4">{section.text}</p>
+                    <div className="mt-3 bg-muted/30 rounded-xl p-4 space-y-4">
+                      {!!section.slides?.length && <SlideViewer lectureId={lectureId} file={pdfFile} slides={section.slides} visual={section.visual} />}
+                      <LectureText text={section.text} className="text-sm leading-7" />
+                    </div>
                   )}
                 </div>
               )}
@@ -553,6 +639,7 @@ function SavedLectures({ onOpen }: { onOpen: (id: string) => void }) {
 
   async function remove(id: string) {
     setLectures((ls) => (ls ?? []).filter((l) => l.id !== id));
+    void deletePdf(id);
     await api("/api/training/lectures", { action: "delete", id }).catch(() => {});
   }
 

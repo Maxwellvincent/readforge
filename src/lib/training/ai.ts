@@ -1,3 +1,4 @@
+import { slideText, slideWords, type Slide } from "./slides";
 import { extractJSON, generate, hasLLM } from "@/lib/ai/client";
 import type { DiagnosticPassage, IdeaUnit } from "./passages";
 import type { ErrorTag, SkillId } from "./skills";
@@ -133,6 +134,78 @@ Return:
 export interface LectureSection {
   title: string;
   text: string;
+  /** PDF page numbers of the slides in this section (lectures uploaded as PDF since Dec 2026). */
+  slides?: number[];
+  /** Slides here with a picture, chart or diagram whose content is not in `text`. */
+  visual?: number[];
+}
+
+/**
+ * Group a lecture's slides into concept sections. The AI only picks which slides go together and names the
+ * section; the text itself is the slides' own, so nothing gets cut or reworded.
+ */
+export async function chunkSlides(slides: Slide[]): Promise<LectureSection[]> {
+  const listing = slides
+    .map((s) => `[Slide ${s.n}]${s.visual ? " (has a picture or chart)" : ""}\n${slideText(s).slice(0, 700)}`)
+    .join("\n\n");
+  const prompt = `These are the slides of a lecture. Group consecutive slides into sections, one idea per section,
+each about 80-400 words a student can read in 1-3 minutes. Leave out slides with no teaching content
+(title page, copyright notice, objectives, reading list, references, "questions?"). At most 15 sections.
+
+${listing.slice(0, 40000)}
+
+Return: [{ "title": "<short topic name>", "slides": [<slide numbers, in order>] }]`;
+  const byN = new Map(slides.map((s) => [s.n, s]));
+  const build = (title: string, ns: number[]): LectureSection => {
+    const group = ns.map((n) => byN.get(n)!).filter(Boolean);
+    return {
+      title: title.slice(0, 200),
+      text: group.map(slideText).filter(Boolean).join("\n\n"),
+      slides: group.map((g) => g.n),
+      visual: group.filter((g) => g.visual).map((g) => g.n),
+    };
+  };
+  try {
+    const raw = await askJSON<unknown>(prompt, 4000);
+    let list: unknown = raw;
+    if (list && typeof list === "object" && !Array.isArray(list)) {
+      const o = list as Record<string, unknown>;
+      const k = ["sections", "items", "data", "result", "groups"].find((x) => Array.isArray(o[x]));
+      list = k ? o[k] : [o];
+    }
+    const used = new Set<number>();
+    const out: LectureSection[] = [];
+    for (const x of Array.isArray(list) ? list : []) {
+      const o = (x ?? {}) as Record<string, unknown>;
+      const ns = (Array.isArray(o.slides) ? o.slides : [])
+        .map(Number)
+        .filter((n) => byN.has(n) && !used.has(n))
+        .sort((a, b) => a - b);
+      ns.forEach((n) => used.add(n));
+      const sec = build(String(o.title ?? o.heading ?? `Slides ${ns[0]}-${ns[ns.length - 1]}`), ns);
+      if (ns.length && sec.text.split(/\s+/).length >= 15) out.push(sec);
+    }
+    // Trust the grouping only if it kept most of the slides with real text on them.
+    const contentful = slides.filter((s) => slideWords(s) >= 15).length;
+    if (out.length && used.size >= contentful * 0.6) return out.slice(0, 15);
+  } catch (err) {
+    console.error("chunkSlides: AI grouping failed, grouping by length", err);
+  }
+  // Fallback: consecutive slides until ~250 words.
+  const out: LectureSection[] = [];
+  let cur: Slide[] = [];
+  const flush = () => {
+    if (cur.length) out.push(build(cur.find((c) => c.title)?.title ?? `Slides ${cur[0].n}-${cur[cur.length - 1].n}`, cur.map((c) => c.n)));
+    cur = [];
+  };
+  const admin = /^(copyright|(lecture |learning )?objectives|references|bibliography|reading list|book chapters|questions\??|thank you)\b/i;
+  for (const s of slides) {
+    if (!slideWords(s) || s.n === 1 || admin.test(s.title)) continue;
+    cur.push(s);
+    if (cur.reduce((n, c) => n + slideWords(c), 0) >= 250) flush();
+  }
+  flush();
+  return out.filter((s) => s.text.split(/\s+/).length >= 15);
 }
 
 export async function chunkLecture(text: string): Promise<LectureSection[]> {

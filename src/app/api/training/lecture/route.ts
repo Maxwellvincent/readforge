@@ -1,5 +1,7 @@
 import { extractPdfText } from "@/lib/pdf";
-import { chunkLecture } from "@/lib/training/ai";
+import { chunkLecture, chunkSlides } from "@/lib/training/ai";
+import { slideWords } from "@/lib/training/slides";
+import { readSlides } from "@/lib/training/slides-pdf";
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +20,14 @@ export async function POST(request: Request) {
     let text = pasted;
     if (!text && file) {
       if (file.name.toLowerCase().endsWith(".pdf")) {
-        text = await extractPdfText(await file.arrayBuffer());
+        // Slides: keep each slide's title and bullets, and remember which slides have pictures.
+        const buf = await file.arrayBuffer();
+        const slides = await readSlides(buf.slice(0)).catch(() => null);
+        if (slides && slides.reduce((n, s) => n + slideWords(s), 0) >= 40) {
+          const sections = await chunkSlides(slides);
+          if (sections.length) return Response.json({ sections, slideCount: slides.length });
+        }
+        text = await extractPdfText(buf);
       } else {
         text = await file.text();
       }
