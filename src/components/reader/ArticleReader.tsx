@@ -11,8 +11,10 @@ import {
   Info,
   ExternalLink,
 } from "lucide-react";
-import type { Article, KeyClauseAnalysis, CARSQuestion } from "@/types";
+import type { Article, ArticleSection, KeyClauseAnalysis, CARSQuestion } from "@/types";
 import { RSVPModal } from "./RSVPModal";
+import { SectionBody, SectionTabs } from "./ArticleSections";
+import { sectionText } from "@/lib/articleSections";
 import { SteppedQuiz, fromCars } from "@/components/quiz/SteppedQuiz";
 import { detectRhetoricalCues, isKeySentence } from "@/lib/cambridge/rhetorical-cues";
 import {
@@ -43,7 +45,14 @@ const CUE_LEGEND = [
   { type: "addition", label: "Addition", color: "cue-addition" },
 ];
 
-export function ArticleReader({ article }: Props) {
+export function ArticleReader({ article: opened }: Props) {
+  // StatPearls cards carry no text: the full review replaces them once loaded.
+  const statPearl = opened.id.startsWith("statpearls-") ? opened.id : null;
+  const [loaded, setLoaded] = useState<Article | null>(null);
+  const article = loaded ?? opened;
+  const [sectionIndex, setSectionIndex] = useState(0);
+  const sections = article.sections ?? [];
+  const section: ArticleSection | undefined = sections[sectionIndex];
   const [cambridgeMode, setCambridgeMode] = useState(false);
   const [selectedSentence, setSelectedSentence] = useState<KeyClauseAnalysis | null>(null);
   const [quizMode, setQuizMode] = useState(false);
@@ -71,6 +80,22 @@ export function ArticleReader({ article }: Props) {
   useEffect(() => {
     if (isShortContent && article.source_url && !fullText && !fetchingFull && !fetchBlocked) {
       setFetchingFull(true);
+      if (statPearl) {
+        fetch(`/api/statpearls?id=${encodeURIComponent(statPearl)}`)
+          .then((r) => r.json())
+          .then((data) => {
+            if (data.article) {
+              setLoaded(data.article);
+              setFullText(data.article.content);
+            } else {
+              setFetchError(data.error ?? "Failed to load this article.");
+              setFetchBlocked(true);
+            }
+          })
+          .catch(() => setFetchError("Failed to load this article."))
+          .finally(() => setFetchingFull(false));
+        return;
+      }
       fetch(`/api/fetch-article?url=${encodeURIComponent(article.source_url)}`)
         .then((r) => r.json())
         .then((data) => {
@@ -87,7 +112,8 @@ export function ArticleReader({ article }: Props) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const displayContent = fullText ?? rssContent;
+  // One section at a time: quizzes and speed reading then cover what's on screen.
+  const displayContent = section ? sectionText(section) : fullText ?? rssContent;
 
   // Reading log: one "open" entry per visit, once we know the word count.
   const logged = useRef(false);
@@ -103,10 +129,10 @@ export function ArticleReader({ article }: Props) {
         title: article.title,
         url: article.source_url,
         articleId: article.id,
-        words: displayContent.split(/\s+/).filter(Boolean).length,
+        words: (fullText ?? rssContent).split(/\s+/).filter(Boolean).length,
       }),
     }).catch(() => {});
-  }, [isShortContent, fullText, fetchError, displayContent, article.title, article.source_url, article.id]);
+  }, [isShortContent, fullText, fetchError, rssContent, article.title, article.source_url, article.id]);
   const paragraphs = splitIntoParagraphs(displayContent);
   const readTime = estimateReadTime(displayContent.split(/\s+/).length);
 
@@ -161,6 +187,14 @@ export function ArticleReader({ article }: Props) {
     }
   }
 
+  function openSection(i: number) {
+    setSectionIndex(i);
+    setSelectedSentence(null);
+    setQuizMode(false);
+    setQuizResult(null);
+    window.scrollTo({ top: 0 });
+  }
+
   function handleSentenceClick(sentence: string) {
     if (!cambridgeMode) return;
     const analysis = analyzeKeyClause(sentence);
@@ -168,7 +202,8 @@ export function ArticleReader({ article }: Props) {
   }
 
   function renderParagraph(paragraph: string, paraIndex: number) {
-    const sentences = splitIntoSentences(paragraph);
+    // splitIntoSentences drops very short pieces ("vs. 5 mg."); clinical text must stay whole.
+    const sentences = section ? paragraph.split(/(?<=[.!?])\s+/) : splitIntoSentences(paragraph);
     return (
       <p key={paraIndex} className="reading mb-6">
         {sentences.map((sentence, sentIdx) => {
@@ -318,14 +353,32 @@ export function ArticleReader({ article }: Props) {
           <div className="flex items-center gap-3 text-sm text-muted-foreground">
             {article.author && <span>{article.author}</span>}
             {article.published_at && (
-              <span>{format(new Date(article.published_at), "MMMM d, yyyy")}</span>
+              <span>{article.license ? "Updated " : ""}{format(new Date(article.published_at), "MMMM d, yyyy")}</span>
             )}
-            <span className="flex items-center gap-1">
-              <Zap className="w-3 h-3" />
-              Flesch {article.flesch_score}
-            </span>
+            {article.flesch_score > 0 && (
+              <span className="flex items-center gap-1">
+                <Zap className="w-3 h-3" />
+                Flesch {article.flesch_score}
+              </span>
+            )}
           </div>
+          {article.license && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              {article.source}, {article.license}.{" "}
+              <a href={article.source_url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+                Read the original on NCBI Bookshelf
+              </a>{" "}
+              for figures, references and review questions.
+            </p>
+          )}
+          {article.archived && (
+            <p className="mt-3 text-sm text-[var(--rose-ink)]">
+              Archived: StatPearls no longer updates this article, so check a current source before relying on it.
+            </p>
+          )}
         </div>
+
+        {sections.length > 0 && <SectionTabs sections={sections} active={sectionIndex} onPick={openSection} />}
 
         {/* Cambridge Mode Legend */}
         {cambridgeMode && (
@@ -426,7 +479,7 @@ export function ArticleReader({ article }: Props) {
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
             </svg>
-            Loading full article from publisher...
+            {statPearl ? "Loading the full article from StatPearls..." : "Loading full article from publisher..."}
           </div>
         )}
         {!fetchingFull && fetchError && (
@@ -457,7 +510,16 @@ export function ArticleReader({ article }: Props) {
         {/* Article Body */}
         {!quizMode && (
           <div className="reading-body mx-auto">
-            {paragraphs.map((para, i) => renderParagraph(para, i))}
+            {section ? (
+              <SectionBody
+                section={section}
+                renderParagraph={renderParagraph}
+                next={sections[sectionIndex + 1]?.title}
+                onNext={() => openSection(sectionIndex + 1)}
+              />
+            ) : (
+              paragraphs.map((para, i) => renderParagraph(para, i))
+            )}
           </div>
         )}
 
