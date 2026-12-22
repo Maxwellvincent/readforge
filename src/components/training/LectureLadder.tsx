@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { GraduationCap, Eye, Lightbulb, Upload, CheckCircle2, Zap, Layers, AlertTriangle } from "lucide-react";
+import { GraduationCap, Eye, Lightbulb, Upload, CheckCircle2, Zap, Layers, AlertTriangle, Trash2 } from "lucide-react";
 import type { AnswerGrade, Ladder, LectureSection, RecallGrade } from "@/lib/training/ai";
+import type { Lecture, LectureSummary } from "@/lib/training/lectures";
 import { SKILLS, wordCount, wpm, type Domain, type ErrorTag } from "@/lib/training/skills";
 import { cn } from "@/lib/utils";
 import {
@@ -64,6 +65,8 @@ export function LectureLadder() {
   const [readSeconds, setReadSeconds] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The saved copy of this lecture, so you can come back to it.
+  const [lectureId, setLectureId] = useState<string | null>(null);
   const session = useStopwatch(phase !== "setup" && phase !== "sections");
   const reading = useStopwatch(phase === "read");
 
@@ -105,11 +108,36 @@ export function LectureLadder() {
       const res = await fetch("/api/training/lecture", { method: "POST", body: form });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Upload failed");
+      const title = lectureTitle || (file?.name.replace(/\.[^.]+$/, "") ?? "Lecture");
       setSections(data.sections);
-      if (!lectureTitle) setLectureTitle(file?.name.replace(/\.[^.]+$/, "") ?? "Lecture");
+      setLectureTitle(title);
+      setDoneSections(new Set());
+      setWeakSections(new Set());
       setPhase("sections");
+      api<{ id: string | null }>("/api/training/lectures", { action: "create", title, domain, sections: data.sections })
+        .then((r) => setLectureId(r.id))
+        .catch(() => setError("Couldn't save this lecture for later, but you can still work through it now."));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function resume(id: string) {
+    setLoading(true);
+    setError(null);
+    try {
+      const l = await api<Lecture>(`/api/training/lectures?id=${encodeURIComponent(id)}`);
+      setLectureId(l.id);
+      setLectureTitle(l.title);
+      setDomain(l.domain);
+      setSections(l.sections);
+      setDoneSections(new Set(l.done));
+      setWeakSections(new Set(l.weak));
+      setPhase("sections");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't open that lecture");
     } finally {
       setLoading(false);
     }
@@ -225,13 +253,13 @@ export function LectureLadder() {
           },
         ],
       });
-      setDoneSections((s) => new Set(s).add(current));
-      setWeakSections((s) => {
-        const n = new Set(s);
-        if (results.some((r) => r.score < WEAK_SCORE)) n.add(current);
-        else n.delete(current);
-        return n;
-      });
+      const done = new Set(doneSections).add(current);
+      const weak = new Set(weakSections);
+      if (results.some((r) => r.score < WEAK_SCORE)) weak.add(current);
+      else weak.delete(current);
+      setDoneSections(done);
+      setWeakSections(weak);
+      if (lectureId) api("/api/training/lectures", { action: "progress", id: lectureId, done: [...done], weak: [...weak] }).catch(() => {});
       setPhase("done");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed");
@@ -254,8 +282,11 @@ export function LectureLadder() {
         </div>
       )}
 
+      {phase === "setup" && <SavedLectures onOpen={resume} />}
+
       {phase === "setup" && (
         <Panel className="space-y-5">
+          <p className="font-semibold">New lecture</p>
           <div>
             <p className="text-sm font-medium mb-2">Lecture title</p>
             <input
@@ -339,6 +370,7 @@ export function LectureLadder() {
           </div>
           <p className="text-sm text-muted-foreground">
             Quick pass the whole lecture, then go deeper only where it says something didn&apos;t land.
+            {lectureId && " Your progress is saved, so you can leave and continue later."}
           </p>
           {sections.map((s, i) => (
             <button
@@ -472,5 +504,108 @@ export function LectureLadder() {
         </div>
       )}
     </div>
+  );
+}
+
+/** Lectures you've uploaded before: continue any of them. Newest activity first. */
+function SavedLectures({ onOpen }: { onOpen: (id: string) => void }) {
+  const [lectures, setLectures] = useState<LectureSummary[] | null>(null);
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState<"all" | "progress" | "finished">("all");
+  const [page, setPage] = useState(0);
+
+  useEffect(() => {
+    api<{ lectures: LectureSummary[] }>("/api/training/lectures")
+      .then((d) => setLectures(d.lectures))
+      .catch(() => setLectures([]));
+  }, []);
+
+  if (!lectures?.length) return null;
+  const finished = (l: LectureSummary) => l.done.length >= l.sectionCount;
+  const shown = lectures
+    .filter((l) => (filter === "all" ? true : filter === "finished" ? finished(l) : !finished(l)))
+    .filter((l) => !q || l.title.toLowerCase().includes(q.toLowerCase()));
+  const PER = 6;
+  const pages = Math.max(1, Math.ceil(shown.length / PER));
+  const slice = shown.slice(page * PER, page * PER + PER);
+
+  async function remove(id: string) {
+    setLectures((ls) => (ls ?? []).filter((l) => l.id !== id));
+    await api("/api/training/lectures", { action: "delete", id }).catch(() => {});
+  }
+
+  return (
+    <Panel className="mb-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <p className="font-semibold">Your lectures ({lectures.length})</p>
+        <div className="flex rounded-xl border border-border p-1 text-sm">
+          {(
+            [
+              ["all", "All"],
+              ["progress", "In progress"],
+              ["finished", "Finished"],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              onClick={() => {
+                setFilter(k);
+                setPage(0);
+              }}
+              className={cn("px-3 py-1 rounded-lg", filter === k ? "bg-sky-500/15 text-sky-500" : "text-muted-foreground")}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {lectures.length > PER && (
+        <input
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setPage(0);
+          }}
+          placeholder="Search your lectures"
+          className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm mb-3"
+        />
+      )}
+      <div className="divide-y divide-border">
+        {slice.map((l) => (
+          <div key={l.id} className="flex items-center gap-3 py-2.5">
+            <div className="min-w-0 flex-1">
+              <p className="font-medium truncate">{l.title}</p>
+              <div className="flex items-center gap-2 mt-1">
+                <div className="h-1.5 w-28 rounded-full bg-muted overflow-hidden">
+                  <div className="h-full bg-sky-500" style={{ width: `${Math.round((l.done.length / Math.max(1, l.sectionCount)) * 100)}%` }} />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {l.done.length}/{l.sectionCount} sections
+                  {l.weak.length > 0 && ` · ${l.weak.length} to go deeper on`} · {new Date(l.updatedAt).toLocaleDateString()}
+                </p>
+              </div>
+            </div>
+            <GhostButton onClick={() => onOpen(l.id)}>{l.done.length ? "Continue" : "Start"}</GhostButton>
+            <button onClick={() => remove(l.id)} aria-label="Delete lecture" className="text-muted-foreground hover:text-destructive">
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        ))}
+        {!slice.length && <p className="text-sm text-muted-foreground py-2">Nothing here.</p>}
+      </div>
+      {pages > 1 && (
+        <div className="flex items-center justify-center gap-3 text-sm mt-3">
+          <GhostButton onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0}>
+            Prev
+          </GhostButton>
+          <span className="text-muted-foreground">
+            {page + 1} / {pages}
+          </span>
+          <GhostButton onClick={() => setPage((p) => Math.min(pages - 1, p + 1))} disabled={page >= pages - 1}>
+            Next
+          </GhostButton>
+        </div>
+      )}
+    </Panel>
   );
 }
