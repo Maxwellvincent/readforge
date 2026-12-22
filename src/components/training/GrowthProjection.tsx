@@ -19,6 +19,8 @@ import {
   type SkillProjection,
 } from "@/lib/levels/projection";
 import { cn } from "@/lib/utils";
+import type { TestSummary } from "@/lib/levels/realTest";
+import { RealTestCheck } from "./RealTestCheck";
 import { Panel } from "./shared";
 
 const DAY = 86_400_000;
@@ -31,10 +33,12 @@ type Tab = "soonest" | AreaId;
 export function GrowthProjection({
   history,
   states,
+  realTest,
   onPractice,
 }: {
   history: HistoryDay[];
   states: Record<string, SkillState>;
+  realTest: TestSummary | null;
   onPractice: (skill: LevelSkillId) => void;
 }) {
   const [today] = useState(() => new Date());
@@ -76,6 +80,7 @@ export function GrowthProjection({
             appears here. Placement tests set your starting line, so they don&apos;t count as growth.
           </p>
           {scored.length > 1 && <GrowthChart history={scored} overall={null} today={today} />}
+          {realTest && <RealTestCheck test={realTest} />}
         </>
       ) : (
         <>
@@ -129,13 +134,15 @@ export function GrowthProjection({
 
           <GrowthChart history={scored} overall={overall} today={today} />
 
+          {realTest && <RealTestCheck test={realTest} />}
+
           <SkillTable rows={skills} tab={tab} onTab={setTab} when={when} onPractice={onPractice} />
 
           <p className="text-xs text-muted-foreground mt-4">
             Based on your last {practice.answered} answers ({Math.round((practice.correct / practice.answered) * 100)}% right)
             {own ? " and the skills you usually practice" : `, with ${perDay} questions a day split evenly across the skills you've started`}. It assumes your
             accuracy holds, dipping a little as questions get harder, so getting better gets you there sooner. The early date is where 2 in 10 simulated runs
-            arrive; the late date is where 8 in 10 do. These are Level Up scores, not a standardized reading test.
+            arrive; the late date is where 8 in 10 do. The forecast is for your Level Up score, not for a standardized reading test.
           </p>
         </>
       )}

@@ -1,5 +1,6 @@
 import { generateQuestions } from "@/lib/levels/ai";
 import { difficultyFor, LEVEL_SKILLS, SKILL_BY_ID, type AreaId, type LevelSkillId } from "@/lib/levels/skills";
+import { dueQuestions, getTestSummary, recordTestAnswer } from "@/lib/levels/realTest";
 import { getHistory, getState, getStates, recordAnswer, recordPlacement } from "@/lib/levels/store";
 import { addToLearn, listToLearn, removeToLearn } from "@/lib/levels/toLearn";
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
@@ -13,15 +14,20 @@ export async function GET() {
   if (!user) return unauthorized();
   try {
     const states = await getStates(user.uid); // may re-score older rows, which also writes today's history
-    const [history, toLearn] = await Promise.all([getHistory(user.uid), listToLearn(user.uid).catch(() => [])]);
-    return Response.json({ states, history, toLearn });
+    const [history, toLearn, realTest] = await Promise.all([
+      getHistory(user.uid),
+      listToLearn(user.uid).catch(() => []),
+      getTestSummary(user.uid).catch(() => null),
+    ]);
+    return Response.json({ states, history, toLearn, realTest });
   } catch (err) {
     return serverError(err, "Level Up error");
   }
 }
 
-// { action: "questions", skill }            → next batch at your current difficulty
+// { action: "questions", skill, real }      → next batch at your current difficulty; real: a due real-test passage goes first
 // { action: "answer", skill, correct, stem } → updated score
+// { action: "test-answer", id, choice }     → real-test answer, marked here; state of the skill it scored
 // { action: "placement", area }             → 1 easier + 1 harder question per skill in the area
 // { action: "placed", results }             → starting scores from placement
 // { action: "to-learn", skill, question, passage, answer } → skip without scoring; keep the topic
@@ -34,6 +40,8 @@ export async function POST(request: Request) {
     const skill = body.skill as LevelSkillId;
     if (body.action === "questions") {
       if (!SKILL_BY_ID[skill]) return Response.json({ error: "Unknown skill" }, { status: 400 });
+      const real = body.real ? await dueQuestions(user.uid, skill).catch(() => []) : [];
+      if (real.length) return Response.json({ questions: real });
       const state = await getState(user.uid, skill);
       const difficulty = difficultyFor(state.score);
       const questions = await generateQuestions(skill, difficulty, 5, state.recent, user.uid);
@@ -43,6 +51,9 @@ export async function POST(request: Request) {
     if (body.action === "answer") {
       if (!SKILL_BY_ID[skill]) return Response.json({ error: "Unknown skill" }, { status: 400 });
       return Response.json(await recordAnswer(user.uid, skill, !!body.correct, String(body.stem ?? "")));
+    }
+    if (body.action === "test-answer") {
+      return Response.json({ state: await recordTestAnswer(user.uid, String(body.id), Number(body.choice)) });
     }
     if (body.action === "placement") {
       const skills = LEVEL_SKILLS.filter((s) => s.area === (body.area as AreaId));
