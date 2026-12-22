@@ -1,5 +1,6 @@
 import { slideText, slideWords, type Slide } from "./slides";
 import { extractJSON, generate, hasLLM } from "@/lib/ai/client";
+import { relabelExplanation } from "@/lib/levels/normalize";
 import type { DiagnosticPassage, IdeaUnit } from "./passages";
 import type { ErrorTag, SkillId } from "./skills";
 
@@ -345,24 +346,65 @@ export interface Vignette {
   relevant: number[]; // indices into sentences that matter for THIS question
   oneLiner: string; // model compression
   explanation: string;
+  /** The body system the app asked for (absent when you chose the topic). */
+  system?: string;
 }
 
+// Body systems and question types to rotate through, so a block doesn't keep landing on the same few classics.
+const VIGNETTE_SYSTEMS = [
+  "cardiovascular", "respiratory", "renal and urinary", "gastrointestinal", "hepatobiliary and pancreas",
+  "endocrine", "reproductive and obstetrics", "musculoskeletal and rheumatology", "skin", "nervous system",
+  "psychiatry and behavioral science", "hematology and oncology", "immunology", "infectious disease and microbiology",
+  "pharmacology and adverse effects", "genetics and biochemistry", "biostatistics, epidemiology and ethics", "pediatrics",
+];
+const VIGNETTE_TASKS = [
+  "the most likely diagnosis",
+  "the underlying mechanism or pathophysiology",
+  "the most likely lab, imaging or biopsy finding",
+  "the best next step in management",
+  "the mechanism of action or adverse effect of the indicated drug",
+  "the location of the lesion or the structure involved",
+  "a risk factor or cause",
+  "an expected complication",
+];
+const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
+
+/**
+ * One vignette. The app chooses the body system and the kind of question, avoiding the systems and topics you've
+ * had recently (pass them in `avoid`, including the one on screen now), so questions don't repeat.
+ * Answer choices are shuffled here, since models put the right answer in the same spot far too often.
+ */
 export async function generateVignette(args: {
   level: number; // 1–5: controls length & distractor load
   topic?: string;
+  avoidTopics?: string[];
+  avoidSystems?: string[];
 }): Promise<Vignette> {
-  const sentenceCount = 4 + args.level * 2; // 6 .. 14
-  const prompt = `Write one original USMLE/IMCQ-style clinical vignette for reading-efficiency training.
+  const level = Math.max(1, Math.min(5, Math.round(Number(args.level) || 1)));
+  const sentenceCount = 4 + level * 2; // 6 .. 14
+  const avoidTopics = (Array.isArray(args.avoidTopics) ? args.avoidTopics : []).map(String).filter(Boolean).slice(-40);
+  const avoidSystems = new Set((Array.isArray(args.avoidSystems) ? args.avoidSystems : []).map(String));
+  const fresh = VIGNETTE_SYSTEMS.filter((s) => !avoidSystems.has(s));
+  const system = pick(fresh.length ? fresh : VIGNETTE_SYSTEMS);
+  const task = pick(VIGNETTE_TASKS);
+  const topic = String(args.topic ?? "").trim().slice(0, 120);
+  const prompt = `Write one original USMLE Step 1 style clinical vignette for reading-efficiency training.
 
-Difficulty level ${args.level}/5: about ${sentenceCount} sentences in the stem, with more irrelevant-but-realistic details (vitals, meds, social history) at higher levels.
-${args.topic ? `Topic: ${args.topic}` : "Pick a common, high-yield topic."}
-The knowledge needed should be standard and given in the primer, so the test measures reading, filtering and question interpretation, not memory.
+Difficulty level ${level}/5: about ${sentenceCount} sentences in the stem, with more irrelevant-but-realistic details (vitals, meds, social history) at higher levels.
+${
+  topic
+    ? `The student chose the topic "${topic}". Stay within it, but pick a specific condition and angle they haven't had.`
+    : `Body system: ${system}. Choose a specific condition in it that is commonly tested on Step 1, not always the most famous one.`
+}
+The lead-in asks for ${task}.
+${avoidTopics.length ? `The student has recently had these. Do NOT repeat any of them or write a near-copy:\n- ${avoidTopics.join("\n- ")}\n` : ""}The knowledge needed should be standard and given in the primer, so the test measures reading, filtering and question interpretation, not memory.
 Only a minority of sentences should be needed to answer.
+Write 5 answer choices of similar length, each wrong one tempting for its own reason. Give "answer" as a 0-based index.
 
 Return:
 {
-  "topic": "<short>",
-  "primer": "<2-3 sentence summary of the knowledge needed, e.g. what CAGE stands for>",
+  "topic": "<short name of the specific condition and what is asked>",
+  "primer": "<2-3 sentences of the knowledge needed to answer>",
   "sentences": ["<stem sentence 1>", "..."],
   "leadIn": "<the question being asked>",
   "choices": ["A text", "B text", "C text", "D text", "E text"],
@@ -371,7 +413,43 @@ Return:
   "oneLiner": "<the stem compressed to one sentence of what matters>",
   "explanation": "<why the answer is right and which details were noise>"
 }`;
-  return askJSON<Vignette>(prompt, 3000);
+  const raw = await askJSON<Record<string, unknown>>(prompt, 3000);
+  return normalizeVignette(raw, topic ? undefined : system);
+}
+
+/** Accept the shapes models return, then shuffle the choices and fix the explanation's letters to match. */
+export function normalizeVignette(raw: unknown, system?: string): Vignette {
+  let o = (raw ?? {}) as Record<string, unknown>;
+  if (Array.isArray(raw)) o = (raw[0] ?? {}) as Record<string, unknown>;
+  else if (o.vignette && typeof o.vignette === "object") o = o.vignette as Record<string, unknown>;
+  const sentences = Array.isArray(o.sentences)
+    ? o.sentences.map(String).filter(Boolean)
+    : String(o.stem ?? "").split(/(?<=[.!?])\s+/).filter(Boolean);
+  const choices = (Array.isArray(o.choices) ? o.choices : Array.isArray(o.options) ? o.options : []).map((c) =>
+    String(c).replace(/^\s*\(?[A-Ea-e][).:]\s+/, "")
+  );
+  let answer = Number(o.answer);
+  if (!Number.isInteger(answer) && typeof o.answer === "string") answer = "ABCDE".indexOf(o.answer.trim().toUpperCase().charAt(0));
+  if (!sentences.length || choices.length < 2 || !(answer >= 0 && answer < choices.length)) throw new Error("The vignette came back incomplete. Try again.");
+  // Fisher-Yates: order[newPosition] = originalIndex.
+  const order = choices.map((_, i) => i);
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  const relevant = (Array.isArray(o.relevant) ? o.relevant : []).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < sentences.length);
+  return {
+    topic: String(o.topic ?? "Clinical vignette").slice(0, 160),
+    system,
+    primer: String(o.primer ?? ""),
+    sentences,
+    leadIn: String(o.leadIn ?? o.question ?? ""),
+    choices: order.map((i) => choices[i]),
+    answer: order.indexOf(answer),
+    relevant,
+    oneLiner: String(o.oneLiner ?? ""),
+    explanation: relabelExplanation(String(o.explanation ?? ""), order),
+  };
 }
 
 export async function gradeCompression(args: {
