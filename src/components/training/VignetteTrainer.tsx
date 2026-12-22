@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Stethoscope, BookOpen } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
@@ -35,6 +35,23 @@ interface VignetteResult {
   task: number;
   confidence: number;
   tags: ErrorTag[];
+  level: number;
+}
+
+const LEVEL_KEY = "readforge:vignette-level";
+const clampLevel = (n: number) => Math.max(1, Math.min(5, n));
+
+/**
+ * Ramp rule: two strong answers in a row (right, and at least 60% of the key lines tagged) move you up a level;
+ * two misses in your last three move you down. Otherwise you stay put.
+ */
+function rampLevel(level: number, history: VignetteResult[]): number {
+  const last2 = history.slice(-2);
+  const last3 = history.slice(-3);
+  const atThisLevel = (r: VignetteResult) => r.level === level;
+  if (last2.length === 2 && last2.every((r) => atThisLevel(r) && r.correct && r.attention >= 60)) return clampLevel(level + 1);
+  if (last3.filter((r) => atThisLevel(r) && !r.correct).length >= 2) return clampLevel(level - 1);
+  return level;
 }
 
 function f1(picked: number[], truth: number[]): number {
@@ -50,6 +67,11 @@ export function VignetteTrainer() {
   const profile = useTrainingProfile();
   const [phase, setPhase] = useState<Phase>("setup");
   const [chosenLevel, setLevel] = useState<number | null>(null);
+  const [savedLevel, setSavedLevel] = useState<number | null>(null);
+  const [liveLevel, setLiveLevel] = useState<number | null>(null);
+  const [levelNote, setLevelNote] = useState<string | null>(null);
+  const nextLevel = useRef<number | null>(null);
+  const autoStarted = useRef(false);
   const [blockSize, setBlockSize] = useState(5);
   const [topic, setTopic] = useState("");
   const [showPrimer, setShowPrimer] = useState(true);
@@ -69,18 +91,42 @@ export function VignetteTrainer() {
   const [error, setError] = useState<string | null>(null);
   const clock = useStopwatch(phase === "leadin" || phase === "stem");
 
-  const level = chosenLevel ?? profile?.vignetteLevel ?? null;
+  // Where you left off last block, else what your recent answers suggest. You never have to pick.
+  useEffect(() => {
+    const n = Number(localStorage.getItem(LEVEL_KEY));
+    if (n >= 1 && n <= 5) setSavedLevel(n); // eslint-disable-line react-hooks/set-state-in-effect
+  }, []);
+  const startLevel = chosenLevel ?? savedLevel ?? profile?.vignetteLevel ?? null;
+  const level = liveLevel ?? startLevel;
 
-  function fetchVignette() {
-    return api<Vignette>("/api/training/ai", { action: "vignette", level: level ?? 1, topic: topic || undefined });
+  function fetchVignette(lvl: number) {
+    return api<Vignette>("/api/training/ai", { action: "vignette", level: lvl, topic: topic || undefined });
   }
 
-  async function begin(i: number) {
+  // From the dashboard plan (/train/vignette?start=1): start the block straight away.
+  useEffect(() => {
+    if (autoStarted.current || startLevel === null || profile === null) return;
+    if (new URLSearchParams(window.location.search).get("start") !== "1") return;
+    autoStarted.current = true;
+    window.history.replaceState(null, "", window.location.pathname);
+    void begin(0, startLevel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startLevel, profile]);
+
+  async function begin(i: number, lvl: number) {
     setLoading(true);
     setError(null);
+    if (i === 0) {
+      setResults([]);
+      setLevelNote(null);
+    }
+    setLiveLevel(lvl);
     try {
-      const vig = await (nextV.current ?? fetchVignette());
+      // Use the pre-fetched vignette only if it was made at this level.
+      const pre = nextLevel.current === lvl ? nextV.current : null;
+      const vig = await (pre ?? fetchVignette(lvl));
       nextV.current = null;
+      nextLevel.current = null;
       setV(vig);
       setIndex(i);
       setTask("");
@@ -94,7 +140,8 @@ export function VignetteTrainer() {
       setPhase(showPrimer ? "primer" : "leadin");
       // Pre-fetch the next one while this is being worked on.
       if (i + 1 < blockSize) {
-        nextV.current = fetchVignette();
+        nextLevel.current = lvl;
+        nextV.current = fetchVignette(lvl);
         nextV.current.catch(() => (nextV.current = null));
       }
     } catch (e) {
@@ -127,6 +174,7 @@ export function VignetteTrainer() {
         task: g.taskScore,
         confidence,
         tags: [],
+        level: level ?? 1,
       };
       setCurrent(res);
       setFeedback(g.feedback);
@@ -143,8 +191,14 @@ export function VignetteTrainer() {
     const done = { ...current, tags: !current.correct && selfTag ? [selfTag] : [] };
     const all = [...results, done];
     setResults(all);
+    const cur = level ?? 1;
+    const next = rampLevel(cur, all);
+    if (next !== cur) setLevelNote(next > cur ? `Up to level ${next}: longer stems, more noise.` : `Back to level ${next} to steady up.`);
+    else setLevelNote(null);
+    localStorage.setItem(LEVEL_KEY, String(next));
+    setSavedLevel(next);
     if (index + 1 < blockSize) {
-      begin(index + 1);
+      begin(index + 1, next);
       return;
     }
     setLoading(true);
@@ -152,8 +206,8 @@ export function VignetteTrainer() {
       await api("/api/training/save", {
         mode: "vignette",
         domain: "medical",
-        title: `Vignette block · level ${level}`,
-        data: { level, results: all },
+        title: `Vignette block · level ${all[0].level}${all[all.length - 1].level !== all[0].level ? `→${all[all.length - 1].level}` : ""}`,
+        data: { level: all[0].level, endLevel: next, results: all },
         attempts: all.flatMap((r) => [
           { skill: "vignette_accuracy", score: r.correct ? 100 : 0, seconds: r.seconds, words: r.words, confidence: r.confidence, error_tags: r.tags },
           { skill: "selective_attention", score: r.attention },
@@ -181,50 +235,72 @@ export function VignetteTrainer() {
 
       {phase === "setup" && (
         <Panel className="space-y-5">
-          <ChoiceRow
-            label={`Difficulty (stem length and noise)${profile ? ` · suggested ${profile.vignetteLevel}` : ""}`}
-            value={level}
-            onChange={setLevel}
-            options={[1, 2, 3, 4, 5].map((n) => ({ value: n, label: `Level ${n}` }))}
-          />
-          <ChoiceRow
-            label="Block length (endurance)"
-            value={blockSize}
-            onChange={setBlockSize}
-            options={[3, 5, 10, 20].map((n) => ({ value: n, label: `${n} questions` }))}
-          />
           <div>
-            <p className="text-sm font-medium mb-2">Topic (optional)</p>
-            <input
-              value={topic}
-              onChange={(e) => setTopic(e.target.value)}
-              placeholder="e.g. alcohol use disorder, renal, cardio"
-              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
-            />
+            <p className="text-sm font-medium">
+              {startLevel === null ? "Finding your level…" : `You start at level ${startLevel} of 5`}
+            </p>
+            <p className="text-sm text-muted-foreground mt-1">
+              {chosenLevel !== null
+                ? "You set this one yourself."
+                : savedLevel !== null
+                  ? "Where your last block ended."
+                  : "From your recent vignette answers."}{" "}
+              It moves as you go: two strong answers in a row take you up a level, two misses in three bring you down.
+              Higher levels mean longer stems with more distractors.
+            </p>
           </div>
-          <ChoiceRow
-            label="Show the needed knowledge first?"
-            value={showPrimer ? 1 : 0}
-            onChange={(x) => setShowPrimer(x === 1)}
-            options={[
-              { value: 1, label: "Yes, test reading only" },
-              { value: 0, label: "No, full exam mode" },
-            ]}
-          />
           <ErrorBox message={error} />
-          <PrimaryButton loading={loading} disabled={level === null} onClick={() => begin(0)}>
-            Start block
+          <PrimaryButton loading={loading} disabled={startLevel === null} onClick={() => begin(0, startLevel ?? 1)}>
+            Start {blockSize}-question block
           </PrimaryButton>
+          <details className="rounded-xl border border-border px-4 py-3">
+            <summary className="cursor-pointer text-sm text-muted-foreground">Options: length, topic, knowledge first, level</summary>
+            <div className="space-y-5 pt-4">
+              <ChoiceRow
+                label="Block length (endurance)"
+                value={blockSize}
+                onChange={setBlockSize}
+                options={[3, 5, 10, 20].map((n) => ({ value: n, label: `${n} questions` }))}
+              />
+              <div>
+                <p className="text-sm font-medium mb-2">Topic (optional)</p>
+                <input
+                  value={topic}
+                  onChange={(e) => setTopic(e.target.value)}
+                  placeholder="e.g. alcohol use disorder, renal, cardio"
+                  className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                />
+              </div>
+              <ChoiceRow
+                label="Show the needed knowledge first?"
+                value={showPrimer ? 1 : 0}
+                onChange={(x) => setShowPrimer(x === 1)}
+                options={[
+                  { value: 1, label: "Yes, test reading only" },
+                  { value: 0, label: "No, full exam mode" },
+                ]}
+              />
+              <ChoiceRow
+                label="Start at a different level (it still adjusts as you go)"
+                value={chosenLevel}
+                onChange={setLevel}
+                options={[1, 2, 3, 4, 5].map((n) => ({ value: n, label: `Level ${n}` }))}
+              />
+            </div>
+          </details>
         </Panel>
       )}
 
       {phase !== "setup" && phase !== "summary" && v && (
         <div className="flex justify-between text-sm text-muted-foreground mb-3 font-mono">
           <span>
-            Question {index + 1}/{blockSize} · {v.topic}
+            Question {index + 1}/{blockSize} · level {level} · {v.topic}
           </span>
           <span>{fmt(clock.seconds)}</span>
         </div>
+      )}
+      {levelNote && phase !== "setup" && phase !== "summary" && (
+        <p className="text-sm text-primary mb-3">{levelNote}</p>
       )}
 
       {phase === "primer" && v && (
