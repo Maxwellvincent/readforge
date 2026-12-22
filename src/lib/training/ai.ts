@@ -455,20 +455,40 @@ export function normalizeVignette(raw: unknown, system?: string): Vignette {
 export async function gradeCompression(args: {
   vignette: Vignette;
   oneLiner: string;
-  task: string; // student's restatement of what the question asks
-}): Promise<{ score: number; taskScore: number; feedback: string }> {
-  const prompt = `A student read the question first, restated what it asks, then compressed the clinical vignette into one sentence.
+  task: string; // student's restatement of what the question asks, written BEFORE seeing the stem
+}): Promise<{ score: number; taskScore: number; feedback: string; taskFeedback: string; compressFeedback: string }> {
+  const v = args.vignette;
+  const letters = "ABCDE";
+  const prompt = `Grade two short things a student wrote during a timed clinical-vignette drill. Be fair and generous with brief wording.
 
-STEM: ${args.vignette.sentences.join(" ")}
-QUESTION: ${args.vignette.leadIn}
-MODEL ONE-LINER: ${args.vignette.oneLiner}
-STUDENT RESTATEMENT OF THE TASK: """${args.task.slice(0, 300)}"""
-STUDENT ONE-LINER: """${args.oneLiner.slice(0, 600)}"""
+QUESTION (lead-in): ${v.leadIn}
+ANSWER CHOICES:
+${v.choices.map((c, i) => `${letters[i]}. ${c}`).join("\n")}
+CORRECT ANSWER: ${letters[v.answer]}. ${v.choices[v.answer]}
+EXPLANATION (this is right; never contradict it): ${v.explanation}
+STEM: ${v.sentences.join(" ")}
+MODEL ONE-LINER: ${v.oneLiner}
 
-score (0-100): does the one-liner keep exactly what matters for the question and drop the noise?
-taskScore (0-100): did the restatement capture what the question is really asking?
-Return: { "score": <0-100>, "taskScore": <0-100>, "feedback": "<1-2 sentences>" }`;
-  return askJSON(prompt, 500);
+1) RESTATEMENT, written after reading ONLY the question, BEFORE the stem was shown, so the student could not know any finding or number from the stem:
+"""${args.task.slice(0, 300)}"""
+taskScore (0-100): does it point at what the question asks for (e.g. "the diagnosis", "the drug's adverse effect", "is the screen positive")? A few words that name the right target score 85-100, even if casual. Score low only if it targets something the question doesn't ask. Never mark down for missing stem details or for brevity.
+
+2) ONE-LINER, written after reading the stem:
+"""${args.oneLiner.slice(0, 600)}"""
+score (0-100): does it keep the findings that decide the CORRECT ANSWER and drop the noise? Judge against the correct answer and explanation above.
+
+Return: { "taskScore": <0-100>, "taskFeedback": "<1 sentence on the restatement>", "score": <0-100>, "compressFeedback": "<1 sentence on the one-liner>" }`;
+  const raw = await askJSON<Record<string, unknown>>(prompt, 600);
+  const num = (x: unknown) => Math.max(0, Math.min(100, Math.round(Number(x) || 0)));
+  const taskFeedback = String(raw.taskFeedback ?? "");
+  const compressFeedback = String(raw.compressFeedback ?? raw.feedback ?? "");
+  return {
+    score: num(raw.score),
+    taskScore: num(raw.taskScore),
+    taskFeedback,
+    compressFeedback,
+    feedback: [taskFeedback, compressFeedback].filter(Boolean).join(" "),
+  };
 }
 
 function dedupeTags(tags: unknown): ErrorTag[] {
