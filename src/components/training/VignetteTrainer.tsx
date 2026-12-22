@@ -100,7 +100,7 @@ export function VignetteTrainer() {
   const [confidence, setConfidence] = useState<number | null>(null);
   const [selfTag, setSelfTag] = useState<ErrorTag | null>(null);
   const [current, setCurrent] = useState<VignetteResult | null>(null);
-  const [feedback, setFeedback] = useState("");
+  const [feedback, setFeedback] = useState<{ task: string; compress: string }>({ task: "", compress: "" });
   const [results, setResults] = useState<VignetteResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -180,7 +180,7 @@ export function VignetteTrainer() {
     setLoading(true);
     setError(null);
     try {
-      const g = await api<{ score: number; taskScore: number; feedback: string }>("/api/training/ai", {
+      const g = await api<{ score: number; taskScore: number; feedback: string; taskFeedback?: string; compressFeedback?: string }>("/api/training/ai", {
         action: "gradeCompression",
         vignette: v,
         oneLiner,
@@ -200,7 +200,7 @@ export function VignetteTrainer() {
         level: level ?? 1,
       };
       setCurrent(res);
-      setFeedback(g.feedback);
+      setFeedback({ task: g.taskFeedback ?? "", compress: g.compressFeedback ?? g.feedback });
       setPhase("feedback");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Grading failed");
@@ -348,7 +348,7 @@ export function VignetteTrainer() {
               autoFocus
               value={task}
               onChange={(e) => setTask(e.target.value)}
-              placeholder="e.g. which CAGE item is missing"
+              placeholder="e.g. the most likely diagnosis"
               className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
             />
           </div>
@@ -380,7 +380,7 @@ export function VignetteTrainer() {
           </div>
           <div>
             <p className="text-sm font-medium mb-1.5">Step 3 · Compress it to one sentence</p>
-            <TextArea rows={2} className="min-h-16" value={oneLiner} onChange={(e) => setOneLiner(e.target.value)} placeholder="e.g. Wants to cut down, guilty, morning drink; annoyance not asked" />
+            <TextArea rows={2} className="min-h-16" value={oneLiner} onChange={(e) => setOneLiner(e.target.value)} placeholder="e.g. 60M smoker, painless jaundice, weight loss" />
           </div>
           <div>
             <p className="text-sm font-medium mb-1.5">Step 4 · Answer</p>
@@ -410,38 +410,84 @@ export function VignetteTrainer() {
       {phase === "feedback" && v && current && (
         <Panel className="space-y-4">
           <div className="flex flex-wrap items-center gap-3">
-            <span className={cn("font-semibold", current.correct ? "text-emerald-400" : "text-red-400")}>
+            <span className={cn("font-semibold", current.correct ? "text-emerald-500" : "text-red-500")}>
               {current.correct ? "Correct" : `Incorrect · answer ${String.fromCharCode(65 + v.answer)}`}
             </span>
             <span className="text-sm text-muted-foreground font-mono">{fmt(current.seconds)}</span>
-            <span className="text-sm">Filter <ScorePill score={current.attention} /></span>
-            <span className="text-sm">Compress <ScorePill score={current.compression} /></span>
-            <span className="text-sm">Task <ScorePill score={current.task} /></span>
           </div>
-          <div className="space-y-1">
-            {v.sentences.map((s, i) => {
-              const needed = v.relevant.includes(i);
-              const chose = picked.includes(i);
-              return (
-                <p
-                  key={i}
-                  className={cn(
-                    "px-3 py-1 rounded-lg text-sm leading-6",
-                    needed && chose && "bg-emerald-500/15",
-                    needed && !chose && "bg-yellow-500/15",
-                    !needed && chose && "bg-red-500/10 line-through decoration-red-400/50",
-                    !needed && !chose && "text-muted-foreground"
-                  )}
-                >
-                  {s}
-                </p>
-              );
-            })}
-            <p className="text-xs text-muted-foreground pt-1">Green = found · Yellow = missed · Struck = noise you picked</p>
+
+          {/* The question and choices, with your pick and the right answer marked. */}
+          <div className="space-y-2">
+            <p className="font-medium">{v.leadIn}</p>
+            <div className="space-y-1.5">
+              {v.choices.map((c, i) => {
+                const right = i === v.answer;
+                const mine = i === choice;
+                return (
+                  <div
+                    key={i}
+                    className={cn(
+                      "flex items-start gap-2 px-3 py-2 rounded-lg border text-sm",
+                      right ? "border-emerald-500/50 bg-emerald-500/10" : mine ? "border-red-500/50 bg-red-500/10" : "border-border text-muted-foreground"
+                    )}
+                  >
+                    <span className="font-medium">{String.fromCharCode(65 + i)}.</span>
+                    <span className="flex-1">{c}</span>
+                    {mine && <span className="text-xs font-medium shrink-0">Your pick</span>}
+                    {right && !mine && <span className="text-xs font-medium text-emerald-600 shrink-0">Answer</span>}
+                  </div>
+                );
+              })}
+            </div>
+            <p className="text-sm text-muted-foreground">{v.explanation}</p>
           </div>
-          <p className="text-sm"><span className="font-medium">Model one-liner:</span> {v.oneLiner}</p>
-          <p className="text-sm text-muted-foreground">{feedback}</p>
-          <p className="text-sm text-muted-foreground">{v.explanation}</p>
+
+          <div className="space-y-3 border-t border-border pt-4">
+            <div>
+              <p className="text-sm flex flex-wrap items-center gap-2">
+                <span className="font-medium">Read the question right</span> <ScorePill score={current.task} />
+                <span className="text-muted-foreground">what you said you were hunting for, before seeing the case</span>
+              </p>
+              <p className="text-sm mt-1">You wrote: &ldquo;{task}&rdquo;</p>
+              {feedback.task && <p className="text-sm text-muted-foreground">{feedback.task}</p>}
+            </div>
+            <div>
+              <p className="text-sm flex flex-wrap items-center gap-2">
+                <span className="font-medium">Found the key lines</span> <ScorePill score={current.attention} />
+                <span className="text-muted-foreground">the lines you tapped vs the ones the answer needs</span>
+              </p>
+              <div className="space-y-1 mt-2">
+                {v.sentences.map((s, i) => {
+                  const needed = v.relevant.includes(i);
+                  const chose = picked.includes(i);
+                  return (
+                    <p
+                      key={i}
+                      className={cn(
+                        "px-3 py-1 rounded-lg text-sm leading-6",
+                        needed && chose && "bg-emerald-500/15",
+                        needed && !chose && "bg-yellow-500/15",
+                        !needed && chose && "bg-red-500/10 line-through decoration-red-400/50",
+                        !needed && !chose && "text-muted-foreground"
+                      )}
+                    >
+                      {s}
+                    </p>
+                  );
+                })}
+                <p className="text-xs text-muted-foreground pt-1">Green = found · Yellow = missed · Struck = noise you picked</p>
+              </div>
+            </div>
+            <div>
+              <p className="text-sm flex flex-wrap items-center gap-2">
+                <span className="font-medium">One-line summary</span> <ScorePill score={current.compression} />
+                <span className="text-muted-foreground">kept what decides the answer, dropped the noise</span>
+              </p>
+              <p className="text-sm mt-1">You wrote: &ldquo;{oneLiner}&rdquo;</p>
+              <p className="text-sm"><span className="font-medium">Model:</span> {v.oneLiner}</p>
+              {feedback.compress && <p className="text-sm text-muted-foreground">{feedback.compress}</p>}
+            </div>
+          </div>
           {!current.correct && (
             <ChoiceRow
               label="Why did you miss it?"
