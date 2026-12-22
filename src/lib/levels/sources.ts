@@ -9,7 +9,7 @@ import { wordCount } from "@/lib/training/skills";
 import { SKILL_BY_ID, type LevelSkillId } from "./skills";
 
 export interface PassageSource {
-  kind: "book" | "your-book" | "paper" | "article";
+  kind: "book" | "your-book" | "paper" | "article" | "test";
   title: string;
   author?: string;
   /** Journal, outlet, or "Project Gutenberg" */

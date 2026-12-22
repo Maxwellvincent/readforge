@@ -66,9 +66,12 @@ export const LEVEL_SKILLS: LevelSkill[] = [
 export const SKILL_BY_ID = Object.fromEntries(LEVEL_SKILLS.map((s) => [s.id, s])) as Record<LevelSkillId, LevelSkill>;
 
 // ── Score rules ──
-// Gains shrink and penalties grow as you climb, so 80–100 (the challenge zone)
-// takes a run of correct answers at the hardest questions.
+// Every step costs more for a miss than it pays for a correct answer, so holding a
+// level takes about 55% right below 50, rising to 80% in the 90s. Guessing on four
+// choices is right 25% of the time, so it only ever drags a score down.
 
+/** Bump when the rules below change; store.ts re-scores older rows. */
+export const SCORE_RULE = 2;
 export const MASTERED = 100;
 export const CHALLENGE_ZONE = 80;
 
@@ -80,21 +83,47 @@ export function difficultyFor(score: number): 1 | 2 | 3 | 4 | 5 {
   return 5;
 }
 
-export function nextScore(score: number, correct: boolean): number {
-  if (correct) {
-    const gain = score < 50 ? 9 : score < 70 ? 6 : score < 80 ? 4 : score < 90 ? 3 : 2;
-    return Math.min(MASTERED, score + gain);
-  }
-  const loss = score < 50 ? 3 : score < 70 ? 5 : score < 80 ? 6 : 8;
-  return Math.max(0, score - loss);
+/** [points for a correct answer, points lost for a miss] */
+function steps(score: number): [number, number] {
+  if (score < 50) return [4, 5];
+  if (score < 70) return [3, 5];
+  if (score < 80) return [2, 4];
+  if (score < 90) return [1, 3];
+  return [1, 4];
 }
 
-/** Placement: one easier (level 2) and one harder (level 4) question per skill. */
+export function nextScore(score: number, correct: boolean): number {
+  const [gain, loss] = steps(score);
+  return correct ? Math.min(MASTERED, score + gain) : Math.max(0, score - loss);
+}
+
+/**
+ * Placement: one easier (level 2) and one harder (level 4) question per skill.
+ * Two questions can both be lucky (1 guesser in 16), so placement tops out at Genin
+ * and practice has to earn the rest.
+ */
 export function placementScore(easyRight: boolean, hardRight: boolean): number {
-  if (easyRight && hardRight) return 60;
-  if (hardRight) return 45;
-  if (easyRight) return 30;
+  if (easyRight && hardRight) return 35;
+  if (easyRight) return 25;
+  if (hardRight) return 20;
   return 10;
+}
+
+/** Starting scores the first placement rule gave, mapped to today's. */
+const OLD_PLACEMENT: Record<number, number> = { 60: 35, 45: 20, 30: 25, 10: 10 };
+
+/**
+ * A score earned under the first rule, worked out again under this one: replay the
+ * same number of right and wrong answers, evenly mixed (their order wasn't kept),
+ * from a middling start. Never higher than the old score.
+ */
+export function rescore(old: { score: number; answered: number; correct: number; placed: boolean }): number {
+  if (!old.answered) return Math.min(old.score, OLD_PLACEMENT[old.score] ?? 25);
+  let s = old.placed ? 25 : 0;
+  for (let i = 0; i < old.answered; i++) {
+    s = nextScore(s, Math.floor(((i + 1) * old.correct) / old.answered) > Math.floor((i * old.correct) / old.answered));
+  }
+  return Math.min(old.score, s);
 }
 
 export const RANKS = [
@@ -112,25 +141,4 @@ export function rankFor(score: number) {
   for (const x of RANKS) if (score >= x.min) r = x;
   const next = RANKS[RANKS.indexOf(r) + 1];
   return { name: r.name, next: next?.name ?? null, toNext: next ? next.min - score : 0 };
-}
-
-/**
- * Rough reading-grade equivalent of a 0–100 score, in the spirit of IXL's
- * grade levels. Question difficulty 1 ≈ middle school, 3 ≈ college, 5 ≈ MCAT/USMLE.
- */
-export const GRADE_BANDS = [
-  { min: 0, label: "Grade 6" },
-  { min: 15, label: "Grade 8" },
-  { min: 30, label: "Grade 10" },
-  { min: 42, label: "Grade 12" },
-  { min: 55, label: "College" },
-  { min: 72, label: "Graduate" },
-  { min: 88, label: "Professional" },
-];
-
-export function gradeFor(score: number) {
-  let g = GRADE_BANDS[0];
-  for (const b of GRADE_BANDS) if (score >= b.min) g = b;
-  const next = GRADE_BANDS[GRADE_BANDS.indexOf(g) + 1];
-  return { label: g.label, next: next?.label ?? null, toNext: next ? next.min - score : 0 };
 }

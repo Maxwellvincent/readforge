@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Award, CheckCircle2, ChevronRight, Compass, Flame, GraduationCap, TrendingUp, XCircle } from "lucide-react";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { LevelQuestion } from "@/lib/levels/ai";
 import type { HistoryDay, SkillState } from "@/lib/levels/store";
+import type { TestSummary } from "@/lib/levels/realTest";
 import type { ToLearn } from "@/lib/levels/toLearn";
 import {
   AREAS,
@@ -14,7 +14,7 @@ import {
   MASTERED,
   nextScore,
   rankFor,
-  gradeFor,
+  SCORE_RULE,
   SKILL_BY_ID,
   type AreaId,
   type LevelSkillId,
@@ -22,6 +22,7 @@ import {
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { SKILL_MODULES } from "@/lib/levels/cambridge";
+import { GrowthProjection } from "./GrowthProjection";
 import { api, ErrorBox, GhostButton, PageHeader, Panel, PrimaryButton } from "./shared";
 
 type History = HistoryDay[];
@@ -31,6 +32,7 @@ export function LevelUp() {
   const [states, setStates] = useState<Record<string, SkillState> | null>(null);
   const [history, setHistory] = useState<History>([]);
   const [toLearn, setToLearn] = useState<ToLearn[]>([]);
+  const [realTest, setRealTest] = useState<TestSummary | null>(null);
   const [view, setView] = useState<View>({ kind: "home" });
   const [error, setError] = useState<string | null>(null);
 
@@ -42,6 +44,7 @@ export function LevelUp() {
       setStates(d.states);
       setHistory(d.history);
       setToLearn(d.toLearn ?? []);
+      setRealTest(d.realTest ?? null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't load your levels");
     }
@@ -76,6 +79,9 @@ export function LevelUp() {
   const started = states ? Object.values(states).filter((s) => s.placed || s.answered > 0) : [];
   const overall = started.length ? Math.round(started.reduce((a, s) => a + s.score, 0) / started.length) : 0;
   const rank = rankFor(overall);
+  // Days scored under an older rule can't be compared with today's.
+  const scored = history.filter((h) => h.rule === SCORE_RULE);
+  const rescored = started.some((s) => s.prior && s.prior.score !== s.score) && scored.length <= 7;
   const mastered = started.filter((s) => s.score >= MASTERED).length;
 
   return (
@@ -86,6 +92,16 @@ export function LevelUp() {
         icon={<TrendingUp className="w-6 h-6 text-orange-400" />}
       />
       <ErrorBox message={error} />
+
+      {rescored && (
+        <Panel className="mb-6">
+          <p className="font-semibold">Your scores were recalculated</p>
+          <p className="text-sm text-muted-foreground mt-1">
+            The old scoring let lucky guesses push you up. Your same answers were scored again under a stricter rule, so most scores are lower. You didn&apos;t
+            get worse. To climb now, you need to get more than about 55% right, rising to 80% near the top.
+          </p>
+        </Panel>
+      )}
 
       <div className="grid sm:grid-cols-3 gap-3 mb-6">
         <Panel className="p-5">
@@ -98,11 +114,12 @@ export function LevelUp() {
           </p>
         </Panel>
         <Panel className="p-5">
-          <p className="text-xs text-muted-foreground">Reading grade level</p>
-          <p className="text-2xl font-bold">{started.length ? gradeFor(overall).label : "—"}</p>
+          <p className="text-xs text-muted-foreground">Overall score</p>
+          <p className="text-2xl font-bold">
+            {started.length ? overall : "—"} <span className="text-base text-muted-foreground font-normal">/ 100</span>
+          </p>
           <p className="text-xs text-muted-foreground">
-            overall {overall}/100 from {started.length} skills
-            {started.length > 0 && gradeFor(overall).next ? ` · ${gradeFor(overall).toNext} to ${gradeFor(overall).next}` : ""}
+            average of {started.length} {started.length === 1 ? "skill" : "skills"}
           </p>
         </Panel>
         <Panel className="p-5">
@@ -114,22 +131,9 @@ export function LevelUp() {
         </Panel>
       </div>
 
-      {history.length > 1 && (
-        <Panel className="mb-6">
-          <p className="font-semibold mb-3">Growth</p>
-          <ResponsiveContainer width="100%" height={200}>
-            <LineChart data={history}>
-              <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-              <XAxis dataKey="day" tickFormatter={(d: string) => d.slice(5)} fontSize={12} />
-              <YAxis domain={[0, 100]} fontSize={12} />
-              <Tooltip />
-              <Line type="monotone" dataKey="overall" name="Overall" stroke="#fb923c" strokeWidth={2} dot={false} />
-            </LineChart>
-          </ResponsiveContainer>
-        </Panel>
-      )}
+      {states && <GrowthProjection history={history} states={states} realTest={realTest} onPractice={(skill) => setView({ kind: "practice", skill })} />}
 
-      {states && history.length > 0 && <WeeklyReport history={history} states={states} onPractice={(skill) => setView({ kind: "practice", skill })} />}
+      {states && scored.length > 0 && <WeeklyReport history={scored} states={states} onPractice={(skill) => setView({ kind: "practice", skill })} />}
 
       {!states ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
@@ -190,8 +194,7 @@ function WeeklyReport({
         <p className="font-semibold">{sinceStart ? "Since you started" : "This week"}</p>
         <p className="text-sm text-muted-foreground">
           Overall {overallThen} → <span className="font-semibold text-foreground">{overallNow}</span> ({overallNow - overallThen >= 0 ? "+" : ""}
-          {overallNow - overallThen}) · {gradeFor(overallThen).label}
-          {gradeFor(overallNow).label !== gradeFor(overallThen).label ? ` → ${gradeFor(overallNow).label}` : ""} ·{" "}
+          {overallNow - overallThen}) ·{" "}
           {rankFor(overallNow).name}
         </p>
       </div>
@@ -247,7 +250,7 @@ function ReportColumn({ title, empty, children }: { title: string; empty: string
   );
 }
 
-/** One tab per area, each with its own grade level, so the page never becomes a long scroll. */
+/** One tab per area, each with its own rank, so the page never becomes a long scroll. */
 function AreaTabs({
   states,
   onPractice,
@@ -279,7 +282,7 @@ function AreaTabs({
               className={cn("px-3 py-1.5 rounded-lg text-left", areaId === a.id ? "bg-orange-400/15 text-orange-600" : "text-muted-foreground")}
             >
               <span className="block">{a.label}</span>
-              <span className="block text-xs opacity-80">{sm.avg === null ? "not placed" : `${gradeFor(sm.avg).label} · ${rankFor(sm.avg).name}`}</span>
+              <span className="block text-xs opacity-80">{sm.avg === null ? "not placed" : `${rankFor(sm.avg).name} · ${sm.avg}`}</span>
             </button>
           );
         })}
@@ -290,8 +293,8 @@ function AreaTabs({
           <p className="font-semibold">{area.label}</p>
           <p className="text-xs text-muted-foreground">
             {avg === null
-              ? "Take the placement test to get a grade level here."
-              : `${gradeFor(avg).label} level (${avg}/100)${gradeFor(avg).next ? ` · ${gradeFor(avg).toNext} points to ${gradeFor(avg).next}` : ""}`}
+              ? "Take the placement test to get ranked here."
+              : `${rankFor(avg).name} (${avg}/100)${rankFor(avg).next ? ` · ${rankFor(avg).toNext} points to ${rankFor(avg).next}` : ""}`}
           </p>
         </div>
         {!placed && (
@@ -319,7 +322,7 @@ function AreaTabs({
               <p className="text-xs text-muted-foreground mt-0.5">{s.blurb}</p>
               <ScoreBar score={st.score} />
               <p className="text-xs text-muted-foreground mt-1">
-                {gradeFor(st.score).label} · {rankFor(st.score).name} · {st.answered} answered
+                {rankFor(st.score).name} · {st.answered} answered
                 {st.answered > 0 && ` · ${Math.round((st.correct / st.answered) * 100)}% right`}
               </p>
               {SKILL_MODULES[s.id] && (
@@ -529,7 +532,7 @@ function PassageCredit({ q }: { q: LevelQuestion }) {
         <>
           {" · "}
           <a href={s.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">
-            {s.kind === "paper" ? "Read the paper" : s.kind === "book" ? "Read the book free" : "Read the full article"}
+            {s.kind === "test" ? "About the test questions" : s.kind === "paper" ? "Read the paper" : s.kind === "book" ? "Read the book free" : "Read the full article"}
           </a>
         </>
       )}
@@ -550,8 +553,16 @@ function QuestionCard({
     <div className="space-y-4">
       {q.passage && (
         <div className="bg-muted/30 rounded-xl p-4">
-          <p className="reading whitespace-pre-line">{q.passage}</p>
+          {/* Test passages are long and shared by several questions: they scroll in place, so your spot is kept. */}
+          <p
+            key={q.test ? q.source?.title : q.question}
+            tabIndex={q.test ? 0 : undefined}
+            className={cn("reading whitespace-pre-line", q.test && "max-h-[55vh] overflow-y-auto pr-2")}
+          >
+            {q.passage}
+          </p>
           <PassageCredit q={q} />
+          {q.test && <p className="mt-1 text-xs text-muted-foreground">{q.test.note}</p>}
         </div>
       )}
       <p className="reading-sm font-medium whitespace-pre-line">{q.question.replace(/\*\*(.+?)\*\*/g, "“$1”")}</p>
@@ -574,7 +585,16 @@ function QuestionCard({
           </button>
         ))}
       </div>
-      {picked !== null && <p className="text-sm text-muted-foreground">{q.explanation}</p>}
+      {picked !== null && (
+        <div className="text-sm text-muted-foreground space-y-1">
+          {q.test && (
+            <p className="font-medium text-foreground">
+              {q.test.national}% of 12th graders nationwide got this right. It counts toward {SKILL_BY_ID[q.test.skill].label}.
+            </p>
+          )}
+          <p>{q.explanation}</p>
+        </div>
+      )}
     </div>
   );
 }
@@ -591,6 +611,7 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
   const [session, setSession] = useState({ answered: 0, correct: 0 });
   const [error, setError] = useState<string | null>(null);
   const fetching = useRef(false);
+  const batches = useRef(0);
   const [loading, setLoading] = useState(false);
   const [skipped, setSkipped] = useState(0);
 
@@ -599,7 +620,13 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
     fetching.current = true;
     setLoading(true);
     try {
-      const d = await api<{ questions: LevelQuestion[] }>("/api/levels", { action: "questions", skill });
+      const d = await api<{ questions: LevelQuestion[] }>("/api/levels", {
+        action: "questions",
+        skill,
+        // Once a visit, after a warm-up batch, a real test passage can come next.
+        real: batches.current === 1,
+      });
+      batches.current += 1;
       setQueue((q) => [...q, ...d.questions]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't get questions");
@@ -610,7 +637,6 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
   }, [skill]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     refill();
   }, [refill]);
 
@@ -620,7 +646,8 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
   function pick(i: number) {
     if (!q) return;
     setPicked(i);
-    setDelta(nextScore(score, i === q.answer) - score);
+    // Real test questions may score a different skill than the one on screen.
+    setDelta(q.test && q.test.skill !== skill ? null : nextScore(score, i === q.answer) - score);
   }
 
   async function commit() {
@@ -629,6 +656,11 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
     setSession((s) => ({ answered: s.answered + 1, correct: s.correct + (correct ? 1 : 0) }));
     setStreak((s) => (correct ? s + 1 : 0));
     try {
+      if (q.test) {
+        const { state } = await api<{ state: SkillState | null }>("/api/levels", { action: "test-answer", id: q.test.id, choice: picked });
+        if (state?.skill === skill) setScore(state.score);
+        return;
+      }
       const st = await api<SkillState>("/api/levels", { action: "answer", skill, correct, stem: q.question });
       setScore(st.score);
     } catch (e) {
@@ -647,6 +679,12 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
   function next() {
     void commit();
     advance();
+  }
+
+  function skipTest() {
+    const rest = queue.filter((x) => !x.test);
+    setQueue(rest);
+    if (rest.length <= 1) refill();
   }
 
   function notLearned() {
@@ -727,6 +765,21 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
           <p className="text-sm text-muted-foreground">Writing questions at your level…</p>
         ) : (
           <>
+            {q.test && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-sm">
+                <p>
+                  <span className="font-medium">Real test passage</span>{" "}
+                  <span className="text-muted-foreground">
+                    · question {q.test.number} of {q.test.of} · scroll inside the box to read it all
+                  </span>
+                </p>
+                {picked === null && (
+                  <button onClick={skipTest} className="text-muted-foreground hover:text-foreground underline">
+                    Save for another day
+                  </button>
+                )}
+              </div>
+            )}
             <QuestionCard q={q} picked={picked} onPick={pick} />
             <div className="mt-4 flex flex-wrap items-center gap-3">
               {picked !== null && (
@@ -734,7 +787,7 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
                   Next <ChevronRight className="w-4 h-4" />
                 </PrimaryButton>
               )}
-              {(picked === null || picked !== q.answer) && <NotLearnedButton onClick={notLearned} />}
+              {!q.test && (picked === null || picked !== q.answer) && <NotLearnedButton onClick={notLearned} />}
             </div>
           </>
         )}
@@ -834,7 +887,7 @@ function Placement({ area, onDone }: { area: AreaId; onDone: () => void }) {
       </button>
       <h1 className="text-2xl font-bold">Placement: {label}</h1>
       <p className="text-sm text-muted-foreground mb-5">
-        Two questions per skill, one easier and one harder. This sets your starting score; practice moves it from there.
+        Two questions per skill, one easier and one harder. Two questions can be luck, so everyone starts at Genin or below and earns the rest in practice.
       </p>
       <ErrorBox message={error} />
       <Panel>

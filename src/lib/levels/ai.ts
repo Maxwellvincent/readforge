@@ -13,6 +13,8 @@ export interface LevelQuestion {
   /** Where the passage comes from; absent with aiWritten for passages the AI wrote. */
   source?: PassageSource;
   aiWritten?: boolean;
+  /** Set on real test questions, which score their own skill rather than the one being practiced. */
+  test?: { id: string; skill: LevelSkillId; national: number; note: string; number: number; of: number };
 }
 
 const LEVEL_GUIDE = `Difficulty 1 = clear, everyday language. 3 = college level. 5 = dense academic or professional text (MCAT CARS / USMLE level), subtle distractors.`;
