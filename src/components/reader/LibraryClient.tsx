@@ -5,12 +5,13 @@ import Link from "next/link";
 import {
   Search, Clock, BookOpen, RefreshCw, Bookmark, BookmarkCheck,
   Upload, X, Loader2, FileText, Plus, Sparkles, Globe, Library, Star,
-  BookMarked, ExternalLink, CheckCircle2
+  BookMarked, ExternalLink, CheckCircle2, Stethoscope
 } from "lucide-react";
 import type { Article, ReadingLevel } from "@/types";
 import { levelLabel, levelBadgeColor, estimateReadTime, countWords, calculateFleschScore, fleschToLevel } from "@/lib/utils";
 import { format } from "date-fns";
 import { RSS_FEEDS } from "@/lib/rss";
+import { StatPearlsTab } from "./StatPearlsTab";
 import {
   addReadingSession,
   fetchDocuments,
@@ -113,7 +114,7 @@ function articleMatchesInterests(article: Article, interests: string[]): boolean
   );
 }
 
-type Tab = "foryou" | "all" | "saved" | "uploads" | "gutenberg" | "openlibrary" | "goodreads" | "readwise";
+type Tab = "foryou" | "all" | "saved" | "uploads" | "statpearls" | "gutenberg" | "openlibrary" | "goodreads" | "readwise";
 
 export function LibraryClient({ userId, initialInterests, savedBookmarks, readwiseConnected, initialGoodreadsUserId }: Props) {
   const [tab, setTab] = useState<Tab>(initialInterests.length > 0 ? "foryou" : "all");
@@ -439,6 +440,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, readwi
   const TABS = [
     { id: "foryou" as Tab, label: "For You", icon: Sparkles, count: forYou.length },
     { id: "all" as Tab, label: "All Articles", icon: Globe, count: allFiltered.length },
+    { id: "statpearls" as Tab, label: "StatPearls", icon: Stethoscope, count: 0 },
     { id: "gutenberg" as Tab, label: "Gutenberg", icon: Library, count: 0 },
     { id: "openlibrary" as Tab, label: "Open Library", icon: BookOpen, count: 0 },
     { id: "goodreads" as Tab, label: "Goodreads", icon: Star, count: goodreadsBooks.length },
@@ -454,7 +456,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, readwi
         <div>
           <h1 className="text-3xl font-bold mb-1">Article Library</h1>
           <p className="text-muted-foreground text-sm">
-            Live feeds · Gutenberg · Open Library · Goodreads · personalized by interests
+            Live feeds · StatPearls · Gutenberg · Open Library · Goodreads · personalized by interests
           </p>
         </div>
         <div className="flex gap-2">
@@ -538,8 +540,8 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, readwi
         ))}
       </div>
 
-      {/* Search + filters */}
-      <div className="flex flex-wrap gap-3 mb-6">
+      {/* Search + filters (StatPearls has its own search) */}
+      {tab !== "statpearls" && <div className="flex flex-wrap gap-3 mb-6">
         <div className="relative flex-1 min-w-[200px]">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <input
@@ -574,9 +576,18 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, readwi
             </select>
           </>
         )}
-      </div>
+      </div>}
 
       {/* Content by tab */}
+      {tab === "statpearls" && (
+        <StatPearlsTab
+          saved={bookmarkData.filter((a) => a.source === "StatPearls")}
+          bookmarkedIds={bookmarkedIds}
+          onBookmark={toggleBookmark}
+          onView={logView}
+        />
+      )}
+
       {tab === "foryou" && (
         <div className="space-y-8">
           {interests.length === 0 ? (
@@ -1388,9 +1399,9 @@ function ArticleCard({
         </p>
         <div className="flex items-center gap-3 text-xs text-muted-foreground mt-auto">
           <span className="flex items-center gap-1">
-            <Clock className="w-3 h-3" />{readTime} min
+            <Clock className="w-3 h-3" />{article.word_count > 0 ? `${readTime} min` : "Full article"}
           </span>
-          <span>Flesch {article.flesch_score}</span>
+          {article.flesch_score > 0 && <span>Flesch {article.flesch_score}</span>}
           {article.published_at && (
             <span className="ml-auto">{format(new Date(article.published_at), "MMM d")}</span>
           )}

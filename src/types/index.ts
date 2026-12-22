@@ -42,6 +42,24 @@ export interface Article {
   cached_at: string;
   /** Full text can be fetched (true), is blocked (false), or not checked yet (null). */
   readable?: boolean | null;
+  /** Shown with the byline, e.g. "CC BY-NC-ND 4.0". */
+  license?: string;
+  /** The publisher no longer updates this article. */
+  archived?: boolean;
+  /** Set when the source gives a structured article; the reader shows one section at a time. */
+  sections?: ArticleSection[];
+}
+
+export interface ArticleSection {
+  title: string;
+  blocks: ArticleBlock[];
+}
+
+export interface ArticleBlock {
+  kind: "heading" | "p" | "item" | "table";
+  text: string;
+  /** Table rows; `text` is then the caption. */
+  rows?: string[][];
 }
 
 export interface RhetoricalCue {
