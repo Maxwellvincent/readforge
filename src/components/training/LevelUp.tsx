@@ -52,6 +52,19 @@ export function LevelUp() {
     load();
   }, [load]);
 
+  // Deep links from the dashboard plan: ?practice=<skill> or ?place=<area> open it straight away.
+  const deepLinked = useRef(false);
+  useEffect(() => {
+    if (!states || deepLinked.current) return;
+    deepLinked.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const skill = params.get("practice") as LevelSkillId | null;
+    const area = params.get("place") as AreaId | null;
+    if (skill && SKILL_BY_ID[skill]) setView({ kind: "practice", skill }); // eslint-disable-line react-hooks/set-state-in-effect
+    else if (area && AREAS.some((a) => a.id === area)) setView({ kind: "placement", area });
+    if (skill || area) window.history.replaceState(null, "", window.location.pathname);
+  }, [states]);
+
   const home = () => {
     setView({ kind: "home" });
     load();

@@ -30,8 +30,18 @@ export default async function DashboardPage() {
     return { id: a.id, label: a.label, score: started.length ? Math.round(started.reduce((t, s) => t + s.score, 0) / started.length) : null };
   });
 
+  // The single skill to practise today: the lowest started skill in your lowest area.
+  const weakestArea = [...areas].filter((a) => a.score !== null).sort((a, b) => a.score! - b.score!)[0];
+  const weakestSkill = weakestArea
+    ? LEVEL_SKILLS.filter((s) => s.area === weakestArea.id)
+        .map((s) => states[s.id])
+        .filter((s) => s && (s.placed || s.answered > 0))
+        .sort((a, b) => a.score - b.score)[0]?.skill ?? null
+    : null;
+
   return (
     <DashboardClient
+      weakestSkill={weakestSkill}
       profile={profile}
       wpmHistory={wpmHistory}
       grammarProgress={grammarProgress}

@@ -26,7 +26,17 @@ function localDay(d: Date) {
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 }
 
-export function TodayPlan({ data, weakest, practicedToday }: { data: TodayData; weakest: { label: string; score: number } | null; practicedToday: string[] }) {
+export function TodayPlan({
+  data,
+  weakest,
+  practicedToday,
+  weakestSkill,
+}: {
+  data: TodayData;
+  weakest: { label: string; score: number } | null;
+  practicedToday: string[];
+  weakestSkill: string | null;
+}) {
   const [minutes, setMinutes] = useState<30 | 60>(30);
   // Dates come from the server; "today" is decided here, in your time zone, after load.
   const [today, setToday] = useState<string | null>(null);
@@ -60,10 +70,12 @@ export function TodayPlan({ data, weakest, practicedToday }: { data: TodayData; 
   };
   const lecture: Step = {
     key: "lecture",
-    label: "Lecture Ladder: one Quick pass",
-    why: "Plain words, the why, then rebuild it closed-book. Continue a saved lecture or upload today's.",
+    label: data.openLecture ? `Lecture Ladder: continue ${data.openLecture.title}` : "Lecture Ladder: one Quick pass",
+    why: data.openLecture
+      ? `${data.openLecture.done} of ${data.openLecture.total} sections done. Plain words, the why, then rebuild it closed-book.`
+      : "Upload today's lecture. Plain words, the why, then rebuild it closed-book.",
     minutes: 15,
-    href: "/train/lecture",
+    href: data.openLecture ? `/train/lecture?continue=${data.openLecture.id}` : "/train/lecture",
     done: did(data.activity.lecture),
   };
   const level: Step = {
@@ -71,7 +83,8 @@ export function TodayPlan({ data, weakest, practicedToday }: { data: TodayData; 
     label: weakest ? `Level Up: ${weakest.label}` : "Level Up: take a placement",
     why: weakest ? `Your lowest area (${weakest.score}/100). Practice here moves your rank the most.` : "Sets your starting level in each area.",
     minutes: 10,
-    href: "/train/levels",
+    // Straight into practice on your weakest skill, or into placement if you haven't placed yet.
+    href: weakestSkill ? `/train/levels?practice=${weakestSkill}` : "/train/levels",
     done: levelDone,
   };
   const vignette: Step = {
@@ -79,7 +92,7 @@ export function TodayPlan({ data, weakest, practicedToday }: { data: TodayData; 
     label: "Vignette Speed",
     why: "Question first, find the clues, one-line summary, about 90 seconds a stem.",
     minutes: 10,
-    href: "/train/vignette",
+    href: "/train/vignette?start=1",
     done: vignetteDone,
   };
   const steps: Step[] =

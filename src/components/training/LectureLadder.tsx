@@ -99,6 +99,14 @@ export function LectureLadder() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // "Continue" from the dashboard plan: /train/lecture?continue=<id>
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("continue");
+    if (!id) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    void resume(id);
+  }, []);
+
   async function upload() {
     setLoading(true);
     setError(null);
