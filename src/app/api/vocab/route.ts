@@ -1,5 +1,16 @@
 import { categorizeWords, defineWord } from "@/lib/vocab/ai";
-import { deleteWord, listWords, relearn, saveWord, setCategories, updateMeaning } from "@/lib/vocab/store";
+import {
+  addToInbox,
+  deleteWord,
+  listInbox,
+  listWords,
+  relearn,
+  removeFromInbox,
+  saveWord,
+  setCategories,
+  updateMeaning,
+  wordId,
+} from "@/lib/vocab/store";
 import { addRootsFromWord } from "@/lib/vocab/roots";
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
 
@@ -11,7 +22,8 @@ export async function GET() {
   const { user } = await requireUser();
   if (!user) return unauthorized();
   try {
-    return Response.json({ words: await listWords(user.uid) });
+    const [words, inbox] = await Promise.all([listWords(user.uid), listInbox(user.uid)]);
+    return Response.json({ words, inbox });
   } catch (err) {
     return serverError(err, "Word Bank error");
   }
@@ -33,9 +45,21 @@ export async function POST(request: Request) {
         return Response.json({ error: "Write the meaning in your own words first." }, { status: 400 });
       }
       const saved = await saveWord(user.uid, body);
+      // Defined now, so it leaves "Saved for later".
+      await removeFromInbox(user.uid, wordId(saved.word)).catch(() => {});
       // Its roots join your Roots deck.
       await addRootsFromWord(user.uid, saved.word, saved.roots).catch((e) => console.error("Root sync failed:", e));
       return Response.json(saved);
+    }
+    // One tap while reading: keep the word to define later (no meaning needed yet).
+    if (body.action === "inbox") {
+      const word = String(body.word ?? "").trim();
+      if (!word || word.length > 60) return Response.json({ error: "Pick a word or short phrase." }, { status: 400 });
+      return Response.json(await addToInbox(user.uid, { word, context: body.context, source: body.source }));
+    }
+    if (body.action === "inbox-remove") {
+      await removeFromInbox(user.uid, String(body.id));
+      return Response.json({ ok: true });
     }
     if (body.action === "meaning") {
       await updateMeaning(user.uid, body.id, String(body.myMeaning ?? ""));

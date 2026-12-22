@@ -6,7 +6,6 @@ import { GraduationCap, Eye, Lightbulb, Upload, CheckCircle2, Zap, Layers, Alert
 import type { AnswerGrade, Ladder, LectureSection, RecallGrade } from "@/lib/training/ai";
 import { SKILLS, wordCount, wpm, type Domain, type ErrorTag } from "@/lib/training/skills";
 import { cn } from "@/lib/utils";
-import { WordCapture } from "./WordCapture";
 import {
   api,
   DomainToggle,
@@ -374,8 +373,8 @@ export function LectureLadder() {
             <p className="font-semibold">{section.title}</p>
             <span className="font-mono text-sm">{fmt(reading.seconds)}</span>
           </div>
-          <WordCapture source={lectureTitle || "Lecture"} />
-          <p className="leading-8 text-[17px] whitespace-pre-line">{section.text}</p>
+          <span hidden data-capture-source={lectureTitle || "Lecture"} />
+          <p className="reading whitespace-pre-line">{section.text}</p>
           <PrimaryButton className="mt-6" onClick={doneReading}>
             Done reading
           </PrimaryButton>

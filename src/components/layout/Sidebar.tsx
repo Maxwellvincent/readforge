@@ -1,6 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
+import { TextSize } from "./TextSize";
+
+// Select-to-save-word and highlighting on every page; loaded after the page so it never slows it down.
+const WordCapture = dynamic(() => import("@/components/training/WordCapture").then((m) => m.WordCapture), { ssr: false });
 import { usePathname } from "next/navigation";
 import {
   ChevronRight,
@@ -96,6 +101,7 @@ export function Sidebar() {
           <User className="w-4 h-4" />
           Profile
         </Link>
+        <TextSize />
         <button
           onClick={signOut}
           className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-sidebar-foreground hover:bg-sidebar-accent hover:text-destructive transition-colors"
@@ -104,6 +110,7 @@ export function Sidebar() {
           Sign Out
         </button>
       </div>
+      <WordCapture />
     </aside>
   );
 }

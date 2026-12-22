@@ -116,13 +116,13 @@ export function SteppedQuiz({
         ))}
       </div>
 
-      <p className="text-base font-medium leading-relaxed mb-4">{q.question}</p>
+      <p className="reading-sm font-medium mb-4">{q.question}</p>
       <div className="space-y-2">
         {q.options.map((opt, oi) => (
           <button
             key={oi}
             onClick={() => choose(oi)}
-            className={`w-full text-left flex items-start gap-3 text-sm px-4 py-3 rounded-xl border transition-colors ${
+            className={`w-full text-left flex items-start gap-3 reading-sm px-4 py-3 rounded-xl border transition-colors ${
               answers[step] === oi
                 ? "bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] border-primary/40 text-primary"
                 : "border-border text-foreground hover:border-primary/30"

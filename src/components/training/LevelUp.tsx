@@ -409,8 +409,8 @@ function QuestionCard({
 }) {
   return (
     <div className="space-y-4">
-      {q.passage && <p className="leading-7 text-[15px] bg-muted/30 rounded-xl p-4 whitespace-pre-line">{q.passage}</p>}
-      <p className="font-medium whitespace-pre-line">{q.question.replace(/\*\*(.+?)\*\*/g, "“$1”")}</p>
+      {q.passage && <p className="reading bg-muted/30 rounded-xl p-4 whitespace-pre-line">{q.passage}</p>}
+      <p className="reading-sm font-medium whitespace-pre-line">{q.question.replace(/\*\*(.+?)\*\*/g, "“$1”")}</p>
       <div className="space-y-2">
         {q.choices.map((c, i) => (
           <button
@@ -418,7 +418,7 @@ function QuestionCard({
             disabled={picked !== null}
             onClick={() => onPick(i)}
             className={cn(
-              "w-full text-left rounded-xl border px-4 py-3 text-sm transition-colors",
+              "w-full text-left rounded-xl border px-4 py-3 reading-sm transition-colors",
               picked === null && "border-border hover:bg-accent",
               picked !== null && i === q.answer && "border-emerald-500 bg-emerald-500/10",
               picked !== null && i === picked && i !== q.answer && "border-red-500 bg-red-500/10",

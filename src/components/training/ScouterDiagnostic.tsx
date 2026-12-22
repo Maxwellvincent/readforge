@@ -212,7 +212,7 @@ export function ScouterDiagnostic() {
             <p className="text-sm text-muted-foreground">Read once at your natural pace.</p>
             <span className="font-mono text-sm">{fmt(reading.seconds)}</span>
           </div>
-          <p className="leading-8 text-[17px]">{passage.text}</p>
+          <p className="reading">{passage.text}</p>
           <PrimaryButton
             className="mt-6"
             onClick={() => {

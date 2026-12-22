@@ -163,7 +163,7 @@ function SessionContent() {
     return paragraphs.map((para, pi) => {
       const sentences = splitIntoSentences(para);
       return (
-        <p key={pi} className="mb-5">
+        <p key={pi} className="reading mb-5">
           {sentences.map((s, si) => {
             if (!cambridgeMode) return <span key={si}>{s} </span>;
             const keySent = isKeySentence(s);
@@ -351,7 +351,7 @@ function SessionContent() {
               <span className="text-xs text-muted-foreground uppercase tracking-wide font-medium mb-1 block">
                 {q.type.replace(/-/g, " ")} · {q.difficulty}
               </span>
-              <p className="font-medium leading-relaxed">{q.question}</p>
+              <p className="reading-sm font-medium">{q.question}</p>
             </div>
           </div>
 
@@ -369,7 +369,7 @@ function SessionContent() {
                   key={choice.label}
                   onClick={() => selectAnswer(choice.label)}
                   disabled={showResult}
-                  className={`w-full text-left flex items-start gap-3 px-4 py-3.5 rounded-xl border text-sm transition-colors ${style}`}
+                  className={`w-full text-left flex items-start gap-3 px-4 py-3.5 rounded-xl border reading-sm transition-colors ${style}`}
                 >
                   <span className="font-bold shrink-0 mt-0.5 w-5">{choice.label}.</span>
                   <span>{choice.text}</span>

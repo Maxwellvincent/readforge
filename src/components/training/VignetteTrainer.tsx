@@ -267,7 +267,7 @@ export function VignetteTrainer() {
                   key={i}
                   onClick={() => togglePick(i)}
                   className={cn(
-                    "w-full text-left px-3 py-1.5 rounded-lg text-[15px] leading-7 transition-colors",
+                    "w-full text-left px-3 py-1.5 rounded-lg reading transition-colors",
                     picked.includes(i) ? "bg-rose-500/15 ring-1 ring-rose-500/40" : "hover:bg-accent"
                   )}
                 >

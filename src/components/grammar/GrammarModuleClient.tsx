@@ -309,7 +309,7 @@ function LessonView({ lesson }: { lesson: GrammarLesson }) {
             <div key={i} className="mb-4">
               {block.startsWith("**") ? (
                 <div
-                  className="text-sm leading-relaxed text-foreground/90"
+                  className="reading-sm"
                   dangerouslySetInnerHTML={{
                     __html: block
                       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
@@ -319,7 +319,7 @@ function LessonView({ lesson }: { lesson: GrammarLesson }) {
                 />
               ) : (
                 <p
-                  className="text-sm leading-relaxed text-foreground/90"
+                  className="reading-sm"
                   dangerouslySetInnerHTML={{
                     __html: block
                       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
