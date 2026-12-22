@@ -46,9 +46,9 @@ const BLOCKS = [
   {
     href: "/train/recall",
     minutes: 10,
-    title: "24h Recall",
+    title: "Memory Checks",
     skill: "Delayed retrieval",
-    detail: "Rebuild yesterday's sections from memory.",
+    detail: "Finished lecture sections come back after a day, a week and a month. Explain them without looking.",
     icon: Brain,
     color: "text-violet-400",
     bg: "bg-violet-500/10",

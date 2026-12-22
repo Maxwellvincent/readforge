@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Brain, CheckCircle2, MinusCircle, XCircle } from "lucide-react";
 import type { RecallGrade } from "@/lib/training/ai";
+import { RECALL_STAGE_LABEL, type RecallStage } from "@/lib/training/recallSchedule";
 import {
   api,
   ErrorBox,
@@ -23,13 +24,20 @@ interface Item {
   domain: string;
   due_at: string;
   created_at: string;
+  stage: RecallStage;
+}
+
+interface Result {
+  grade: RecallGrade;
+  sourceText: string;
+  next: { stage: RecallStage; due_at: string } | null;
 }
 
 export function RecallQueue() {
   const [items, setItems] = useState<Item[] | null>(null);
   const [active, setActive] = useState<Item | null>(null);
   const [answer, setAnswer] = useState("");
-  const [result, setResult] = useState<{ grade: RecallGrade; sourceText: string } | null>(null);
+  const [result, setResult] = useState<Result | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const clock = useStopwatch(!!active && !result);
@@ -45,7 +53,7 @@ export function RecallQueue() {
     setLoading(true);
     setError(null);
     try {
-      const r = await api<{ grade: RecallGrade; sourceText: string }>("/api/training/recall", {
+      const r = await api<Result>("/api/training/recall", {
         id: active.id,
         answer,
         seconds: clock.seconds,
@@ -68,8 +76,8 @@ export function RecallQueue() {
   return (
     <div className="p-8 max-w-3xl mx-auto">
       <PageHeader
-        title="24h Recall"
-        subtitle="Yesterday's material, from memory, no peeking. This is the test of whether it actually stuck."
+        title="Memory Checks"
+        subtitle="Short checks on things you already finished. Explain each one from memory, no peeking. To carry on with an unfinished lecture, open Lecture Ladder instead."
         icon={<Brain className="w-6 h-6 text-violet-400" />}
       />
       <ErrorBox message={error} />
@@ -80,7 +88,7 @@ export function RecallQueue() {
           {items?.length === 0 && (
             <Panel>
               <p className="text-sm text-muted-foreground">
-                Nothing due. Every scouter run and lecture section you finish comes back here about 24 hours later.
+                Nothing due. Lecture sections you finish come back here after about a day, a week and a month. Scouter runs come back once, the next day.
               </p>
             </Panel>
           )}
@@ -95,7 +103,7 @@ export function RecallQueue() {
             >
               <p className="font-medium">{it.title}</p>
               <p className="text-xs text-muted-foreground">
-                {it.domain === "medical" ? "Medical" : "Non-medical"} · learned {new Date(it.created_at).toLocaleDateString()}
+                {RECALL_STAGE_LABEL[it.stage]} · {it.domain === "medical" ? "Medical" : "Non-medical"} · learned {new Date(it.created_at).toLocaleDateString()}
               </p>
             </button>
           ))}
@@ -139,6 +147,14 @@ export function RecallQueue() {
             </div>
             <ErrorTagList tags={result.grade.errorTags} />
             <p className="text-sm">{result.grade.feedback}</p>
+            {result.next && (
+              <p className="text-xs text-muted-foreground">
+                {RECALL_STAGE_LABEL[result.next.stage]} on {new Date(result.next.due_at).toLocaleDateString()}. No need to upload it again.
+              </p>
+            )}
+            {!result.next && active.stage === 3 && (
+              <p className="text-xs text-muted-foreground">That was the last check for this section.</p>
+            )}
           </Panel>
           <Panel>
             <p className="text-sm font-medium mb-2">Original text</p>

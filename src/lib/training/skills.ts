@@ -23,6 +23,7 @@ export type SkillId =
   | "causal_sequencing"
   | "synthesis"
   | "delayed_recall"
+  | "long_recall"
   // Vignette reading efficiency
   | "question_interpretation"
   | "selective_attention"
@@ -69,7 +70,8 @@ export const SKILLS: Record<SkillId, SkillDef> = {
   cued_recall: { id: "cued_recall", label: "Cued recall", group: "recall", question: "What do you remember with hints?" },
   recognition: { id: "recognition", label: "Recognition", group: "recall", question: "Can you pick it from choices?" },
   reconstruction: { id: "reconstruction", label: "Reconstruction", group: "recall", question: "Can you rebuild it closed-book?" },
-  delayed_recall: { id: "delayed_recall", label: "24h recall", group: "recall", question: "Is it still there tomorrow?" },
+  delayed_recall: { id: "delayed_recall", label: "Next-day recall", group: "recall", question: "Is it still there tomorrow?" },
+  long_recall: { id: "long_recall", label: "Week and month recall", group: "recall", question: "Is it still there weeks later?" },
 };
 
 export const LADDER: SkillId[] = [

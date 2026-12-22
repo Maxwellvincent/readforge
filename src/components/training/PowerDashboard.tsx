@@ -93,7 +93,7 @@ export function PowerDashboard({ attempts }: { attempts: AttemptRow[] }) {
         <Metric label="Reading speed" value={s.readingWpm !== null ? `${s.readingWpm} wpm` : "–"} hint="Timed reads, last 5" />
         <Metric label="Solo accuracy" value={pct(s.independentAccuracy)} hint="No hints, no choices" />
         <Metric label="With cues" value={pct(s.cuedAccuracy)} hint="Hints or cue questions" />
-        <Metric label="24h retention" value={pct(s.retention24h)} hint="Next-day recall" />
+        <Metric label="Next-day retention" value={pct(s.retention24h)} hint="First memory check, last 5" />
         <Metric label="Rereads" value={s.avgRereads !== null ? `${s.avgRereads}` : "–"} hint="Avg per read" />
         <Metric label="Hint use" value={pct(s.hintRate)} hint="Share of attempts" />
         <Metric
