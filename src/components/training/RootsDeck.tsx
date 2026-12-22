@@ -119,7 +119,7 @@ function Mini({ label, value }: { label: string; value: number }) {
   return (
     <div className="rounded-xl border border-border bg-card py-2">
       <p className="text-lg font-bold">{value}</p>
-      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className="text-xs text-muted-foreground">{label}</p>
     </div>
   );
 }
@@ -379,7 +379,7 @@ function RootBrowser({ roots, now, onLearn }: { roots: RootEntry[]; now: number;
                 </p>
                 <span
                   className={cn(
-                    "text-[10px] px-1.5 py-0.5 rounded-full shrink-0",
+                    "text-xs px-1.5 py-0.5 rounded-full shrink-0",
                     st === "mastered" ? "bg-amber-400/15 text-amber-600" : st === "due" ? "bg-rose-400/15 text-rose-600" : st === "learning" ? "bg-violet-500/15 text-violet-600" : "bg-muted text-muted-foreground",
                   )}
                 >

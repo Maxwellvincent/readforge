@@ -1,6 +1,7 @@
 import { generateQuestions } from "@/lib/levels/ai";
 import { difficultyFor, LEVEL_SKILLS, SKILL_BY_ID, type AreaId, type LevelSkillId } from "@/lib/levels/skills";
 import { getHistory, getState, getStates, recordAnswer, recordPlacement } from "@/lib/levels/store";
+import { addToLearn, listToLearn, removeToLearn } from "@/lib/levels/toLearn";
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
 
 export const dynamic = "force-dynamic";
@@ -11,8 +12,8 @@ export async function GET() {
   const { user } = await requireUser();
   if (!user) return unauthorized();
   try {
-    const [states, history] = await Promise.all([getStates(user.uid), getHistory(user.uid)]);
-    return Response.json({ states, history });
+    const [states, history, toLearn] = await Promise.all([getStates(user.uid), getHistory(user.uid), listToLearn(user.uid).catch(() => [])]);
+    return Response.json({ states, history, toLearn });
   } catch (err) {
     return serverError(err, "Level Up error");
   }
@@ -22,6 +23,8 @@ export async function GET() {
 // { action: "answer", skill, correct, stem } → updated score
 // { action: "placement", area }             → 1 easier + 1 harder question per skill in the area
 // { action: "placed", results }             → starting scores from placement
+// { action: "to-learn", skill, question, passage, answer } → skip without scoring; keep the topic
+// { action: "to-learn-remove", id }
 export async function POST(request: Request) {
   const { user } = await requireUser();
   if (!user) return unauthorized();
@@ -60,6 +63,14 @@ export async function POST(request: Request) {
     if (body.action === "placed") {
       const results = (Array.isArray(body.results) ? body.results : []).filter((r: { skill: string }) => SKILL_BY_ID[r.skill as LevelSkillId]);
       await recordPlacement(user.uid, results);
+      return Response.json({ ok: true });
+    }
+    if (body.action === "to-learn") {
+      if (!SKILL_BY_ID[skill] || !body.question) return Response.json({ error: "Missing question" }, { status: 400 });
+      return Response.json(await addToLearn(user.uid, { skill, question: body.question, passage: body.passage, answer: body.answer }));
+    }
+    if (body.action === "to-learn-remove") {
+      await removeToLearn(user.uid, String(body.id));
       return Response.json({ ok: true });
     }
     return Response.json({ error: "Unknown action" }, { status: 400 });

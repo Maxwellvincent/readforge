@@ -1,16 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Award, CheckCircle2, ChevronRight, Compass, Flame, TrendingUp, XCircle } from "lucide-react";
+import { Award, CheckCircle2, ChevronRight, Compass, Flame, GraduationCap, TrendingUp, XCircle } from "lucide-react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { LevelQuestion } from "@/lib/levels/ai";
 import type { HistoryDay, SkillState } from "@/lib/levels/store";
+import type { ToLearn } from "@/lib/levels/toLearn";
 import {
   AREAS,
   CHALLENGE_ZONE,
   difficultyFor,
   LEVEL_SKILLS,
   MASTERED,
+  nextScore,
   rankFor,
   gradeFor,
   SKILL_BY_ID,
@@ -28,6 +30,7 @@ type View = { kind: "home" } | { kind: "practice"; skill: LevelSkillId } | { kin
 export function LevelUp() {
   const [states, setStates] = useState<Record<string, SkillState> | null>(null);
   const [history, setHistory] = useState<History>([]);
+  const [toLearn, setToLearn] = useState<ToLearn[]>([]);
   const [view, setView] = useState<View>({ kind: "home" });
   const [error, setError] = useState<string | null>(null);
 
@@ -38,6 +41,7 @@ export function LevelUp() {
       if (!res.ok) throw new Error(d.error ?? `Request failed (${res.status})`);
       setStates(d.states);
       setHistory(d.history);
+      setToLearn(d.toLearn ?? []);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't load your levels");
     }
@@ -120,6 +124,14 @@ export function LevelUp() {
         <AreaTabs states={states} onPractice={(skill) => setView({ kind: "practice", skill })} onPlace={(area) => setView({ kind: "placement", area })} />
       )}
 
+      <ToLearnList
+        items={toLearn}
+        onRemove={(id) => {
+          setToLearn((t) => t.filter((x) => x.id !== id));
+          api("/api/levels", { action: "to-learn-remove", id }).catch(() => {});
+        }}
+      />
+
       <RecentReading />
     </div>
   );
@@ -190,7 +202,7 @@ function WeeklyReport({
                     {r.delta}
                   </span>
                 </span>
-                <span className="block text-[11px] text-muted-foreground">
+                <span className="block text-xs text-muted-foreground">
                   {r.answered ? `${r.answered} answered, ${Math.round((r.accuracy ?? 0) * 100)}% right` : "dropped"}
                   {SKILL_MODULES[r.skill.id] ? ` · review Cambridge Module ${SKILL_MODULES[r.skill.id]![0]}` : ""}
                 </span>
@@ -254,7 +266,7 @@ function AreaTabs({
               className={cn("px-3 py-1.5 rounded-lg text-left", areaId === a.id ? "bg-orange-400/15 text-orange-600" : "text-muted-foreground")}
             >
               <span className="block">{a.label}</span>
-              <span className="block text-[11px] opacity-80">{sm.avg === null ? "not placed" : `${gradeFor(sm.avg).label} · ${rankFor(sm.avg).name}`}</span>
+              <span className="block text-xs opacity-80">{sm.avg === null ? "not placed" : `${gradeFor(sm.avg).label} · ${rankFor(sm.avg).name}`}</span>
             </button>
           );
         })}
@@ -346,7 +358,7 @@ function RecentReading() {
         <ul className="divide-y divide-border">
           {rows.map((r) => (
             <li key={r.id} className="py-2 flex items-center gap-3 text-sm">
-              <span className="text-[10px] uppercase tracking-wide w-12 shrink-0 text-muted-foreground">{label[r.kind] ?? r.kind}</span>
+              <span className="text-xs uppercase tracking-wide w-12 shrink-0 text-muted-foreground">{label[r.kind] ?? r.kind}</span>
               <span className="flex-1 min-w-0 truncate">
                 {r.url ? (
                   <a href={r.url} target="_blank" rel="noreferrer" className="hover:underline">{r.title ?? "Untitled"}</a>
@@ -395,6 +407,92 @@ function ScoreBar({ score }: { score: number }) {
         style={{ width: `${score}%` }}
       />
     </div>
+  );
+}
+
+function NotLearnedButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      title="Leaves this question out of your score and saves the topic to learn later"
+      className="flex items-center gap-1.5 rounded-xl border border-border px-3 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-accent"
+    >
+      <GraduationCap className="w-4 h-4" /> Haven&apos;t learned this yet
+    </button>
+  );
+}
+
+/** Topics you skipped because they haven't been taught yet. */
+function ToLearnList({ items, onRemove }: { items: ToLearn[]; onRemove: (id: string) => void }) {
+  const [skillFilter, setSkillFilter] = useState<string>("all");
+  const [page, setPage] = useState(0);
+  const [open, setOpen] = useState<string | null>(null);
+  if (!items.length) return null;
+  const PER = 8;
+  const skills = [...new Set(items.map((t) => t.skill))];
+  const shown = items.filter((t) => skillFilter === "all" || t.skill === skillFilter);
+  const pages = Math.max(1, Math.ceil(shown.length / PER));
+  const slice = shown.slice(page * PER, page * PER + PER);
+  return (
+    <Panel className="mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <p className="font-semibold flex items-center gap-2">
+          <GraduationCap className="w-4 h-4" /> To learn later ({items.length})
+        </p>
+        <select
+          value={skillFilter}
+          onChange={(e) => {
+            setSkillFilter(e.target.value);
+            setPage(0);
+          }}
+          className="rounded-lg border border-border bg-background px-2 py-1 text-sm"
+        >
+          <option value="all">All skills</option>
+          {skills.map((k) => (
+            <option key={k} value={k}>
+              {SKILL_BY_ID[k].label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <p className="text-xs text-muted-foreground mb-3">Questions you skipped as not taught yet. They didn&apos;t count against your score.</p>
+      <div className="divide-y divide-border">
+        {slice.map((t) => (
+          <div key={t.id} className="py-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <button onClick={() => setOpen(open === t.id ? null : t.id)} className="text-left min-w-0">
+                <p className="font-medium">{t.topic}</p>
+                <p className="text-xs text-muted-foreground">
+                  {SKILL_BY_ID[t.skill].label} · {new Date(t.createdAt).toLocaleDateString()}
+                </p>
+              </button>
+              <button onClick={() => onRemove(t.id)} className="text-xs text-muted-foreground hover:text-foreground shrink-0">
+                Learned it
+              </button>
+            </div>
+            {open === t.id && (
+              <div className="mt-2 rounded-xl bg-muted/30 p-3 text-sm space-y-2">
+                {t.passage && <p className="whitespace-pre-line">{t.passage}</p>}
+                <p className="font-medium">{t.question}</p>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      {pages > 1 && (
+        <div className="flex items-center justify-center gap-3 text-sm mt-3">
+          <GhostButton onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0}>
+            Prev
+          </GhostButton>
+          <span className="text-muted-foreground">
+            {page + 1} / {pages}
+          </span>
+          <GhostButton onClick={() => setPage((p) => Math.min(pages - 1, p + 1))} disabled={page >= pages - 1}>
+            Next
+          </GhostButton>
+        </div>
+      )}
+    </Panel>
   );
 }
 
@@ -481,6 +579,7 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
   const [error, setError] = useState<string | null>(null);
   const fetching = useRef(false);
   const [loading, setLoading] = useState(false);
+  const [skipped, setSkipped] = useState(0);
 
   const refill = useCallback(async () => {
     if (fetching.current) return;
@@ -504,22 +603,27 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
 
   const q = queue[0];
 
-  async function pick(i: number) {
+  // An answer is saved when you move on, so "Haven't learned this yet" can still take it back.
+  function pick(i: number) {
     if (!q) return;
     setPicked(i);
-    const correct = i === q.answer;
+    setDelta(nextScore(score, i === q.answer) - score);
+  }
+
+  async function commit() {
+    if (!q || picked === null) return;
+    const correct = picked === q.answer;
     setSession((s) => ({ answered: s.answered + 1, correct: s.correct + (correct ? 1 : 0) }));
     setStreak((s) => (correct ? s + 1 : 0));
     try {
       const st = await api<SkillState>("/api/levels", { action: "answer", skill, correct, stem: q.question });
-      setDelta(st.score - score);
       setScore(st.score);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't save your answer");
     }
   }
 
-  function next() {
+  function advance() {
     setPicked(null);
     setDelta(null);
     setQueue((qs) => qs.slice(1));
@@ -527,9 +631,29 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
     if (queue.length <= 2) refill();
   }
 
+  function next() {
+    void commit();
+    advance();
+  }
+
+  function notLearned() {
+    if (!q) return;
+    setSkipped((n) => n + 1);
+    api("/api/levels", { action: "to-learn", skill, question: q.question, passage: q.passage, answer: q.choices[q.answer] }).catch(() =>
+      setError("Couldn't save that topic")
+    );
+    advance();
+  }
+
   return (
     <div className="p-8 max-w-3xl mx-auto">
-      <button onClick={onExit} className="text-sm text-muted-foreground hover:text-foreground mb-3">
+      <button
+        onClick={async () => {
+          await commit();
+          onExit();
+        }}
+        className="text-sm text-muted-foreground hover:text-foreground mb-3"
+      >
         ← Level Up
       </button>
       <div className="flex items-end justify-between mb-2">
@@ -561,6 +685,7 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
         )}
         <span className="ml-auto">
           This session: {session.correct}/{session.answered}
+          {skipped > 0 && ` · ${skipped} saved for later`}
         </span>
       </p>
 
@@ -590,11 +715,14 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
         ) : (
           <>
             <QuestionCard q={q} picked={picked} onPick={pick} />
-            {picked !== null && (
-              <PrimaryButton className="mt-4" onClick={next} disabled={queue.length <= 1 && loading}>
-                Next <ChevronRight className="w-4 h-4" />
-              </PrimaryButton>
-            )}
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              {picked !== null && (
+                <PrimaryButton onClick={next} disabled={queue.length <= 1 && loading}>
+                  Next <ChevronRight className="w-4 h-4" />
+                </PrimaryButton>
+              )}
+              {(picked === null || picked !== q.answer) && <NotLearnedButton onClick={notLearned} />}
+            </div>
           </>
         )}
       </Panel>
@@ -614,7 +742,8 @@ function Placement({ area, onDone }: { area: AreaId; onDone: () => void }) {
   const [sets, setSets] = useState<PlacementSet[] | null>(null);
   const [i, setI] = useState(0);
   const [picked, setPicked] = useState<number | null>(null);
-  const [answers, setAnswers] = useState<boolean[]>([]);
+  // null = "Haven't learned this yet" (left out of the placement score).
+  const [answers, setAnswers] = useState<(boolean | null)[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -648,10 +777,16 @@ function Placement({ area, onDone }: { area: AreaId; onDone: () => void }) {
   const item = items[i];
   const label = AREAS.find((a) => a.id === area)?.label;
 
-  async function finish(all: boolean[]) {
+  async function finish(all: (boolean | null)[]) {
     setSaving(true);
     try {
-      const results = (sets ?? []).map((s, k) => ({ skill: s.skill, easy: all[k * 2], hard: all[k * 2 + 1] }));
+      // A skipped question takes the other one's result; skip both and the skill stays unplaced.
+      const results = (sets ?? []).flatMap((s, k) => {
+        const easy = all[k * 2];
+        const hard = all[k * 2 + 1];
+        if (easy === null && hard === null) return [];
+        return [{ skill: s.skill, easy: easy ?? hard ?? false, hard: hard ?? easy ?? false }];
+      });
       await api("/api/levels", { action: "placed", results });
       onDone();
     } catch (e) {
@@ -660,12 +795,23 @@ function Placement({ area, onDone }: { area: AreaId; onDone: () => void }) {
     }
   }
 
-  function next() {
-    const all = [...answers, picked === item.q.answer];
+  function record(result: boolean | null) {
+    const all = [...answers, result];
     setAnswers(all);
     setPicked(null);
     if (i + 1 >= items.length) finish(all);
     else setI(i + 1);
+  }
+
+  function next() {
+    record(picked === item.q.answer);
+  }
+
+  function notLearned() {
+    api("/api/levels", { action: "to-learn", skill: item.skill, question: item.q.question, passage: item.q.passage, answer: item.q.choices[item.q.answer] }).catch(() =>
+      setError("Couldn't save that topic")
+    );
+    record(null);
   }
 
   return (
@@ -694,14 +840,17 @@ function Placement({ area, onDone }: { area: AreaId; onDone: () => void }) {
               {i + 1} of {items.length} · {SKILL_BY_ID[item.skill].label}
             </p>
             <QuestionCard q={item.q} picked={picked} onPick={setPicked} />
-            {picked !== null && (
-              <div className="mt-4 flex items-center gap-3">
-                {picked === item.q.answer ? <CheckCircle2 className="w-5 h-5 text-emerald-500" /> : <XCircle className="w-5 h-5 text-red-500" />}
-                <PrimaryButton loading={saving} onClick={next}>
-                  {i + 1 >= items.length ? "See my levels" : "Next"}
-                </PrimaryButton>
-              </div>
-            )}
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              {picked !== null && (
+                <>
+                  {picked === item.q.answer ? <CheckCircle2 className="w-5 h-5 text-emerald-500" /> : <XCircle className="w-5 h-5 text-red-500" />}
+                  <PrimaryButton loading={saving} onClick={next}>
+                    {i + 1 >= items.length ? "See my levels" : "Next"}
+                  </PrimaryButton>
+                </>
+              )}
+              {!saving && (picked === null || picked !== item.q.answer) && <NotLearnedButton onClick={notLearned} />}
+            </div>
           </>
         )}
       </Panel>

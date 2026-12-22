@@ -13,6 +13,7 @@ import {
   PolarGrid,
   PolarAngleAxis,
   Radar,
+  PolarRadiusAxis,
 } from "recharts";
 import {
   Zap,
@@ -21,19 +22,21 @@ import {
   Layers,
   TrendingUp,
   Award,
-  Flame,
   ArrowRight,
+  BookA,
 } from "lucide-react";
+import { gradeFor, rankFor } from "@/lib/levels/skills";
 import { format } from "date-fns";
 
-import type { CarsSession, GrammarProgress, Profile, WpmTest } from "@/lib/db/types";
+import type { GrammarProgress, Profile, WpmTest } from "@/lib/db/types";
 
 interface Props {
   profile: Profile | null;
   wpmHistory: WpmTest[];
-  carsHistory: CarsSession[];
   grammarProgress: GrammarProgress[];
   userName: string;
+  /** Level Up areas; score is null until you've started that area. */
+  areas: { id: string; label: string; score: number | null }[];
 }
 
 const GRAMMAR_MODULES = [
@@ -67,11 +70,19 @@ const QUICK_ACTIONS = [
     bg: "bg-card hover:bg-card",
   },
   {
-    href: "/cars",
-    label: "CARS Session",
-    sublabel: "90-min timed mode",
+    href: "/train/levels",
+    label: "Level Up practice",
+    sublabel: "Adaptive questions on real passages",
     icon: Target,
     color: "text-[var(--rose-ink)]",
+    bg: "bg-card hover:bg-card",
+  },
+  {
+    href: "/train/words",
+    label: "Word Bank",
+    sublabel: "Due reviews and saved words",
+    icon: BookA,
+    color: "text-[var(--sage-ink)]",
     bg: "bg-card hover:bg-card",
   },
   {
@@ -87,22 +98,20 @@ const QUICK_ACTIONS = [
 export function DashboardClient({
   profile,
   wpmHistory,
-  carsHistory,
   grammarProgress,
   userName,
+  areas,
 }: Props) {
-  const currentWpm = profile?.currentWpm ?? 200;
-  const baselineWpm = profile?.baselineWpm ?? 200;
-  const wpmGain = currentWpm - baselineWpm;
+  // No made-up numbers: blanks until there's real data.
+  const currentWpm = profile?.currentWpm ?? null;
+  const baselineWpm = profile?.baselineWpm ?? null;
+  const wpmGain = currentWpm !== null && baselineWpm !== null ? currentWpm - baselineWpm : 0;
   const articlesRead = profile?.articlesRead ?? 0;
   const streakDays = profile?.streakDays ?? 0;
-  const avgCarsScore =
-    carsHistory.length > 0
-      ? Math.round(
-          carsHistory.reduce((s, c) => s + (c.scorePercent ?? 0), 0) /
-            carsHistory.length
-        )
-      : 0;
+  const started = areas.filter((a) => a.score !== null) as { id: string; label: string; score: number }[];
+  const overall = started.length ? Math.round(started.reduce((t, a) => t + a.score, 0) / started.length) : null;
+  const reading = areas.find((a) => a.id === "reading")?.score ?? null;
+  const weakest = [...started].sort((a, b) => a.score - b.score)[0];
   const modulesCompleted = grammarProgress.filter((g) => g.completed).length;
 
   const wpmChartData = wpmHistory.map((w) => ({
@@ -111,14 +120,7 @@ export function DashboardClient({
     comprehension: w.comprehensionScore,
   }));
 
-  const radarData = [
-    { subject: "Main Idea", score: 70 },
-    { subject: "Inference", score: 55 },
-    { subject: "Key Idea", score: 65 },
-    { subject: "Detail", score: 80 },
-    { subject: "Purpose", score: 60 },
-    { subject: "Analogy", score: 45 },
-  ];
+  const radarData = areas.map((a) => ({ subject: a.label.replace(" & sentences", "").replace("Reading comprehension", "Reading"), score: a.score ?? 0 }));
 
   const hour = new Date().getHours();
   const greeting =
@@ -128,38 +130,38 @@ export function DashboardClient({
   // Personalized recommendation based on baseline
   const lastComprehension = wpmHistory.length > 0 ? wpmHistory[0].comprehensionScore : null;
   const focusRec = (() => {
-    if (currentWpm < 200) return {
-      label: "Priority: Build Reading Speed",
-      detail: "Your WPM is below 200. Start with RSVP Speed Training to develop fluency before tackling CARS.",
+    if (!started.length) return {
+      label: "Start here: find your level",
+      detail: "Take a short placement in Level Up. It sets a starting score for each area, so practice meets you where you are.",
+      href: "/train/levels",
+      cta: "Open Level Up",
+      icon: Target,
+      color: "text-[var(--rose-ink)]",
+      bg: "bg-card border-border",
+    };
+    if (weakest && weakest.score < 60) return {
+      label: `Focus: ${weakest.label}`,
+      detail: `It's your lowest area at ${weakest.score}/100 (${rankFor(weakest.score).name}). A few practice rounds there will move your overall rank the most.`,
+      href: "/train/levels",
+      cta: "Practice it",
+      icon: Target,
+      color: "text-[var(--rose-ink)]",
+      bg: "bg-card border-border",
+    };
+    if (lastComprehension !== null && lastComprehension < 75) return {
+      label: "Focus: comprehension at speed",
+      detail: "Your last speed test's comprehension was under 75%. Slow down a little and rebuild accuracy before pushing WPM.",
       href: "/speed",
       cta: "Open Speed Trainer",
       icon: Zap,
       color: "text-[var(--sand-ink)]",
       bg: "bg-card border-border",
     };
-    if (lastComprehension !== null && lastComprehension < 75) return {
-      label: "Priority: Strengthen Comprehension",
-      detail: "Your comprehension score shows room to grow. Work through the Cambridge Grammar Foundation modules first.",
-      href: "/grammar",
-      cta: "Start Grammar Modules",
-      icon: Layers,
-      color: "text-[var(--lilac-ink)]",
-      bg: "bg-card border-border",
-    };
-    if (carsHistory.length === 0) return {
-      label: "Priority: Benchmark Your CARS",
-      detail: "You have solid speed and comprehension. Run a CARS diagnostic to find which question types need work.",
-      href: "/cars",
-      cta: "Start CARS Session",
-      icon: Target,
-      color: "text-[var(--rose-ink)]",
-      bg: "bg-card border-border",
-    };
     return {
-      label: "Keep the Momentum",
-      detail: "Read an article with Cambridge Mode on to keep building analytical reading habits.",
-      href: "/library",
-      cta: "Open Article Library",
+      label: "Keep the momentum",
+      detail: "Read something you actually care about from your interests, then quiz yourself on it.",
+      href: "/train/interests",
+      cta: "Open My Interests",
       icon: BookOpen,
       color: "text-[var(--sky-ink)]",
       bg: "bg-card border-border",
@@ -204,16 +206,15 @@ export function DashboardClient({
         {[
           {
             label: "Current WPM",
-            value: currentWpm.toString(),
-            sub:
-              wpmGain > 0 ? `+${wpmGain} from baseline` : "No data yet",
+            value: currentWpm !== null ? currentWpm.toString() : "—",
+            sub: currentWpm === null ? "Take a speed test" : wpmGain > 0 ? `+${wpmGain} from baseline` : wpmGain < 0 ? `${wpmGain} from baseline` : "At baseline",
             icon: Zap,
             color: "text-[var(--sand-ink)]",
           },
           {
-            label: "CARS Average",
-            value: avgCarsScore ? `${avgCarsScore}%` : "—",
-            sub: `${carsHistory.length} sessions`,
+            label: "Level Up rank",
+            value: overall !== null ? rankFor(overall).name : "—",
+            sub: overall !== null ? `${overall}/100 overall${reading !== null ? ` · reads at ${gradeFor(reading).label} level` : ""}` : "Take a placement to start",
             icon: Target,
             color: "text-[var(--rose-ink)]",
           },
@@ -270,12 +271,12 @@ export function DashboardClient({
                 />
                 <XAxis
                   dataKey="date"
-                  tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
+                  tick={{ fontSize: 12, fill: "var(--muted-foreground)" }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis
-                  tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
+                  tick={{ fontSize: 12, fill: "var(--muted-foreground)" }}
                   axisLine={false}
                   tickLine={false}
                 />
@@ -318,20 +319,29 @@ export function DashboardClient({
         <div className="bg-card border border-border rounded-[10px] p-6">
           <div className="flex items-center justify-between mb-5">
             <div>
-              <h2 className="font-semibold">CARS Skills</h2>
+              <h2 className="font-semibold">Your areas</h2>
               <p className="text-xs text-muted-foreground mt-0.5">
-                By question type
+                Level Up scores, 0 to 100
               </p>
             </div>
             <Award className="w-4 h-4 text-primary" />
           </div>
-          <ResponsiveContainer width="100%" height={200}>
-            <RadarChart data={radarData}>
+          {started.length === 0 ? (
+            <div className="h-[200px] flex flex-col items-center justify-center text-center text-muted-foreground text-sm gap-2">
+              No scores yet.
+              <Link href="/train/levels" className="text-primary hover:underline">
+                Take a placement in Level Up
+              </Link>
+            </div>
+          ) : (
+          <ResponsiveContainer width="100%" height={220}>
+            <RadarChart data={radarData} outerRadius="70%">
               <PolarGrid stroke="var(--border)" />
               <PolarAngleAxis
                 dataKey="subject"
-                tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+                tick={{ fontSize: 12, fill: "var(--muted-foreground)" }}
               />
+              <PolarRadiusAxis domain={[0, 100]} tick={false} axisLine={false} />
               <Radar
                 name="Score"
                 dataKey="score"
@@ -341,6 +351,7 @@ export function DashboardClient({
               />
             </RadarChart>
           </ResponsiveContainer>
+          )}
         </div>
       </div>
 
@@ -408,43 +419,6 @@ export function DashboardClient({
         </div>
       </div>
 
-      {/* CARS History */}
-      {carsHistory.length > 0 && (
-        <div className="mt-6 bg-card border border-border rounded-[10px] p-6">
-          <div className="flex items-center justify-between mb-5">
-            <h2 className="font-semibold">Recent CARS Sessions</h2>
-            <Link href="/cars" className="text-xs text-primary hover:underline">
-              Practice →
-            </Link>
-          </div>
-          <div className="space-y-2">
-            {carsHistory.slice(0, 5).map((s, i) => (
-              <div
-                key={i}
-                className="flex items-center justify-between py-2 border-b border-border last:border-0"
-              >
-                <div className="flex items-center gap-3">
-                  <Flame className="w-4 h-4 text-[var(--rose-ink)]" />
-                  <span className="text-sm">
-                    {s.completedAt
-                      ? format(new Date(s.completedAt), "MMM d, yyyy")
-                      : "In Progress"}
-                  </span>
-                </div>
-                <span
-                  className={`text-sm font-bold ${
-                    (s.scorePercent ?? 0) >= 70
-                      ? "text-[var(--sage-ink)]"
-                      : "text-[var(--rose-ink)]"
-                  }`}
-                >
-                  {s.scorePercent ?? 0}%
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

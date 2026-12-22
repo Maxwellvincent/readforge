@@ -3,10 +3,11 @@ import { DashboardClient } from "@/components/dashboard/DashboardClient";
 import { getSessionUser } from "@/lib/firebase/session";
 import {
   getProfile,
-  listCarsSessions,
   listGrammarProgress,
   listWpmTests,
 } from "@/lib/db/server";
+import { getStates } from "@/lib/levels/store";
+import { AREAS, LEVEL_SKILLS } from "@/lib/levels/skills";
 
 export const dynamic = "force-dynamic";
 
@@ -14,19 +15,25 @@ export default async function DashboardPage() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
 
-  const [profile, wpmHistory, carsHistory, grammarProgress] = await Promise.all([
+  const [profile, wpmHistory, grammarProgress, states] = await Promise.all([
     getProfile(user.uid),
     listWpmTests(user.uid, 30),
-    listCarsSessions(user.uid, 10),
     listGrammarProgress(user.uid),
+    getStates(user.uid).catch(() => ({}) as Awaited<ReturnType<typeof getStates>>),
   ]);
+
+  // Level Up area scores: the mean of skills you've actually started (placed or answered).
+  const areas = AREAS.map((a) => {
+    const started = LEVEL_SKILLS.filter((s) => s.area === a.id).map((s) => states[s.id]).filter((s) => s && (s.placed || s.answered > 0));
+    return { id: a.id, label: a.label, score: started.length ? Math.round(started.reduce((t, s) => t + s.score, 0) / started.length) : null };
+  });
 
   return (
     <DashboardClient
       profile={profile}
       wpmHistory={wpmHistory}
-      carsHistory={carsHistory}
       grammarProgress={grammarProgress}
+      areas={areas}
       userName={profile?.fullName ?? user.name ?? user.email ?? ""}
     />
   );
