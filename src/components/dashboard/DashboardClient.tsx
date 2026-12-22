@@ -41,6 +41,7 @@ interface Props {
   areas: { id: string; label: string; score: number | null }[];
   today: TodayData;
   practicedAt: string[];
+  weakestSkill: string | null;
 }
 
 const GRAMMAR_MODULES = [
@@ -107,6 +108,7 @@ export function DashboardClient({
   areas,
   today,
   practicedAt,
+  weakestSkill,
 }: Props) {
   // No made-up numbers: blanks until there's real data.
   const currentWpm = profile?.currentWpm ?? null;
@@ -148,7 +150,7 @@ export function DashboardClient({
         </p>
       </div>
 
-      <TodayPlan data={today} weakest={weakest ? { label: weakest.label, score: weakest.score } : null} practicedToday={practicedAt} />
+      <TodayPlan data={today} weakest={weakest ? { label: weakest.label, score: weakest.score } : null} practicedToday={practicedAt} weakestSkill={weakestSkill} />
 
       {/* Stats row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">

@@ -6,9 +6,12 @@ import { listBooks } from "@/lib/books/store";
 import { listRoots } from "@/lib/vocab/roots";
 import { listWords } from "@/lib/vocab/store";
 import { listDueRecall } from "./store";
+import { listLectures } from "./lectures";
 
 export interface TodayData {
   due: { recall: number; words: number; roots: number };
+  /** The lecture you were last working on and haven't finished, to continue it in one click. */
+  openLecture: { id: string; title: string; done: number; total: number } | null;
   /** ISO times of recent activity (last 8 days), by kind. */
   activity: {
     lecture: string[];
@@ -31,7 +34,7 @@ export async function todayData(uid: string): Promise<TodayData> {
   const now = Date.now();
   const safe = <T,>(p: Promise<T>, fallback: T) => p.catch(() => fallback);
 
-  const [recall, words, roots, sessions, log, wpm, books] = await Promise.all([
+  const [recall, words, roots, sessions, log, wpm, books, lectures] = await Promise.all([
     safe(listDueRecall(uid, 100), []),
     safe(listWords(uid), []),
     safe(listRoots(uid), []),
@@ -39,7 +42,9 @@ export async function todayData(uid: string): Promise<TodayData> {
     safe(user.collection("readingLog").where("at", ">=", since).get(), null),
     safe(user.collection("wpmTests").where("testedAt", ">=", since).get(), null),
     safe(listBooks(uid), []),
+    safe(listLectures(uid), []),
   ]);
+  const open = lectures.find((l) => l.done.length < l.sectionCount);
 
   const activity: TodayData["activity"] = { lecture: [], vignette: [], scouter: [], reading: [], speed: [] };
   sessions?.docs.forEach((d) => {
@@ -70,5 +75,6 @@ export async function todayData(uid: string): Promise<TodayData> {
       roots: (roots as { mastered?: boolean; dueAt?: string }[]).filter(isDue).length,
     },
     activity,
+    openLecture: open ? { id: open.id, title: open.title, done: open.done.length, total: open.sectionCount } : null,
   };
 }
