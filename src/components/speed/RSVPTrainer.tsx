@@ -179,13 +179,17 @@ function nextTarget(wpm: number): number {
   return Math.round((wpm * 1.1) / 25) * 25;
 }
 
+// Where a speed sits, not how good a reader you are. Most adults read
+// non-fiction silently at 175–300 WPM, about 238 on average (Brysbaert 2019,
+// 190 studies). In a 209-person test, RSVP comprehension held up to 350 WPM
+// and fell at 400 and above (Di Nocera 2018).
+const RSVP_SAFE_WPM = 350;
+
 function wpmLabel(wpm: number): string {
-  if (wpm < 150) return "Developing";
-  if (wpm < 220) return "Average";
-  if (wpm < 300) return "Good";
-  if (wpm < 400) return "Advanced";
-  if (wpm < 600) return "Expert";
-  return "Elite";
+  if (wpm < 175) return "Below the typical range";
+  if (wpm <= 300) return "Typical adult range";
+  if (wpm <= RSVP_SAFE_WPM) return "Faster than most";
+  return "Skimming range";
 }
 
 const PIVOT_CHAR_RATIOS: Record<number, number> = {
@@ -717,10 +721,15 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
           />
           <div className="flex justify-between text-xs text-muted-foreground mt-1">
             <span>100</span>
-            <span>300 (avg)</span>
+            <span>240 (avg)</span>
             <span>600</span>
             <span>1000</span>
           </div>
+          {wpm > RSVP_SAFE_WPM && (
+            <p className="mt-2 text-xs text-[var(--rose-ink)]">
+              In testing, comprehension of word-by-word text fell above {RSVP_SAFE_WPM} WPM. Fine for skimming, not for learning.
+            </p>
+          )}
           <div className="flex gap-2 mt-3 flex-wrap">
             {[
               { label: "Comfort", value: Math.max(100, startWpm - 50) },
@@ -880,13 +889,13 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
 
         {/* Tips */}
         <div className="mt-2 bg-muted/30 rounded-[10px] p-5">
-          <h3 className="font-semibold text-sm mb-3">Cambridge Speed Reading Protocol</h3>
+          <h3 className="font-semibold text-sm mb-3">What this can and can&apos;t do</h3>
           <div className="grid md:grid-cols-2 gap-3">
             {[
-              { tip: "Red letter = pivot point. Lock your eye here. Eliminates saccades (eye jumps) that slow reading.", icon: "🎯" },
+              { tip: "Rest your eye on the red letter. This is a pacing and focus drill. It doesn't teach faster reading on a normal page, where looking back is part of understanding.", icon: "🎯" },
               { tip: "Level up only after 70%+ comprehension at current speed. Speed without retention is wasted.", icon: "📈" },
               { tip: "Use Focus Mode for distraction-free training — fullscreen with nothing but the word.", icon: "🧠" },
-              { tip: "MCAT CARS requires 400+ WPM with 80%+ comprehension under 90-minute pressure. Train there.", icon: "⏱️" },
+              { tip: "The MCAT sets no reading speed. Good college readers move at about 200 to 400 WPM. Lasting speed comes from reading more and knowing more words.", icon: "⏱️" },
             ].map((t, i) => (
               <div key={i} className="flex gap-3 text-sm text-muted-foreground">
                 <span className="text-base shrink-0">{t.icon}</span>

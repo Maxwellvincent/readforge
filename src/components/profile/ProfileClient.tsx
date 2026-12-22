@@ -300,8 +300,8 @@ export function ProfileClient({ profile, user, readwiseConnected }: Props) {
       <div className="bg-primary/5 border border-primary/20 rounded-[10px] p-6">
         <h3 className="font-semibold mb-3">Your Learning Path</h3>
         <div className="space-y-3 text-sm text-muted-foreground">
-          <p>ReadForge uses the Cambridge Learning Center methodology — the same system used by top MCAT CARS scorers.</p>
-          <p>Your path: <strong className="text-foreground">Grammar Foundation</strong> → <strong className="text-foreground">Rhetorical Cue Mastery</strong> → <strong className="text-foreground">Speed Building</strong> → <strong className="text-foreground">CARS Domination</strong></p>
+          <p>The grammar lessons follow the Cambridge Learning Center approach: find the main clause, then the signal words. It&apos;s a teaching method, not one with published results. The best-supported parts of your training are recalling from memory and spaced review.</p>
+          <p>Your path: <strong className="text-foreground">Grammar Foundation</strong> → <strong className="text-foreground">Rhetorical Cue Mastery</strong> → <strong className="text-foreground">Recall from Memory</strong> → <strong className="text-foreground">Harder Passages</strong></p>
         </div>
       </div>
     </div>
