@@ -26,6 +26,8 @@ import {
   BookA,
 } from "lucide-react";
 import { rankFor } from "@/lib/levels/skills";
+import type { TodayData } from "@/lib/training/today";
+import { TodayPlan } from "./TodayPlan";
 import { format } from "date-fns";
 
 import type { GrammarProgress, Profile, WpmTest } from "@/lib/db/types";
@@ -37,6 +39,8 @@ interface Props {
   userName: string;
   /** Level Up areas; score is null until you've started that area. */
   areas: { id: string; label: string; score: number | null }[];
+  today: TodayData;
+  practicedAt: string[];
 }
 
 const GRAMMAR_MODULES = [
@@ -101,6 +105,8 @@ export function DashboardClient({
   grammarProgress,
   userName,
   areas,
+  today,
+  practicedAt,
 }: Props) {
   // No made-up numbers: blanks until there's real data.
   const currentWpm = profile?.currentWpm ?? null;
@@ -127,46 +133,6 @@ export function DashboardClient({
     hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const firstName = (userName.split(" ")[0] || userName).split("@")[0];
 
-  // Personalized recommendation based on baseline
-  const lastComprehension = wpmHistory.length > 0 ? wpmHistory[0].comprehensionScore : null;
-  const focusRec = (() => {
-    if (!started.length) return {
-      label: "Start here: find your level",
-      detail: "Take a short placement in Level Up. It sets a starting score for each area, so practice meets you where you are.",
-      href: "/train/levels",
-      cta: "Open Level Up",
-      icon: Target,
-      color: "text-[var(--rose-ink)]",
-      bg: "bg-card border-border",
-    };
-    if (weakest && weakest.score < 60) return {
-      label: `Focus: ${weakest.label}`,
-      detail: `It's your lowest area at ${weakest.score}/100 (${rankFor(weakest.score).name}). A few practice rounds there will move your overall rank the most.`,
-      href: "/train/levels",
-      cta: "Practice it",
-      icon: Target,
-      color: "text-[var(--rose-ink)]",
-      bg: "bg-card border-border",
-    };
-    if (lastComprehension !== null && lastComprehension < 75) return {
-      label: "Focus: comprehension at speed",
-      detail: "Your last speed test's comprehension was under 75%. Slow down a little and rebuild accuracy before pushing WPM.",
-      href: "/speed",
-      cta: "Open Speed Trainer",
-      icon: Zap,
-      color: "text-[var(--sand-ink)]",
-      bg: "bg-card border-border",
-    };
-    return {
-      label: "Keep the momentum",
-      detail: "Read something you actually care about from your interests, then quiz yourself on it.",
-      href: "/train/interests",
-      cta: "Open My Interests",
-      icon: BookOpen,
-      color: "text-[var(--sky-ink)]",
-      bg: "bg-card border-border",
-    };
-  })();
 
   return (
     <div className="p-8 max-w-6xl mx-auto">
@@ -182,24 +148,7 @@ export function DashboardClient({
         </p>
       </div>
 
-      {/* Start Here Banner */}
-      <Link
-        href={focusRec.href}
-        className={`flex items-center justify-between gap-4 ${focusRec.bg} border rounded-[10px] px-6 py-4 mb-8 group hover:opacity-90 transition-opacity`}
-      >
-        <div className="flex items-center gap-4">
-          <focusRec.icon className={`w-6 h-6 ${focusRec.color} shrink-0`} />
-          <div>
-            <p className={`text-xs font-semibold uppercase tracking-wider ${focusRec.color} mb-0.5`}>
-              {focusRec.label}
-            </p>
-            <p className="text-sm text-muted-foreground">{focusRec.detail}</p>
-          </div>
-        </div>
-        <div className={`flex items-center gap-1.5 text-sm font-medium ${focusRec.color} shrink-0`}>
-          {focusRec.cta} <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-        </div>
-      </Link>
+      <TodayPlan data={today} weakest={weakest ? { label: weakest.label, score: weakest.score } : null} practicedToday={practicedAt} />
 
       {/* Stats row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
