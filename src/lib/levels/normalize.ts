@@ -50,20 +50,21 @@ export function answerIndex(q: Raw, choices: string[]): number | null {
  */
 export function relabelExplanation(text: string, order: number[]): string {
   if (!text) return text;
-  const shown = (orig: number) => (orig >= 0 && orig < order.length ? "ABCD"[order.indexOf(orig)] : null);
+  const LETTERS = "ABCDE".slice(0, Math.max(1, Math.min(5, order.length)));
+  const shown = (orig: number) => (orig >= 0 && orig < order.length ? LETTERS[order.indexOf(orig)] : null);
   // Case-sensitive on purpose: "choice A. baumannii" is a genus, "choice B. The…" is a reference.
-  const ref = /\b([Cc]hoices?|[Oo]ptions?|[Aa]nswers?|CHOICES?|OPTIONS?)\s*\(?([0-4]|[A-Da-d])\)?(?![\w'])(?!\.\s?[a-z])/g;
-  // Digits: we ask for 0–3 indexes, so assume 0-based unless a "4" shows it's 1-based.
+  const ref = /\b([Cc]hoices?|[Oo]ptions?|[Aa]nswers?|CHOICES?|OPTIONS?)\s*\(?([0-5]|[A-Ea-e])\)?(?![\w'])(?!\.\s?[a-z])/g;
+  // Digits: we ask for 0-based indexes, so assume that unless a number one past the end shows it's 1-based.
   const digits = [...text.matchAll(ref)].map((m) => m[2]).filter((d) => /\d/.test(d));
-  const oneBased = digits.includes("4") && !digits.includes("0");
+  const oneBased = digits.includes(String(order.length)) && !digits.includes("0");
   let out = text.replace(ref, (all, word: string, id: string) => {
-    const orig = /\d/.test(id) ? Number(id) - (oneBased ? 1 : 0) : "abcd".indexOf(id.toLowerCase());
+    const orig = /\d/.test(id) ? Number(id) - (oneBased ? 1 : 0) : "abcde".indexOf(id.toLowerCase());
     const letter = shown(orig);
     return letter ? `${word} ${letter}` : all;
   });
   // Bare "(B)" style references.
-  out = out.replace(/\(([A-D])\)/g, (all, l: string) => {
-    const letter = shown("ABCD".indexOf(l));
+  out = out.replace(/\(([A-E])\)/g, (all, l: string) => {
+    const letter = shown("ABCDE".indexOf(l));
     return letter ? `(${letter})` : all;
   });
   return out;

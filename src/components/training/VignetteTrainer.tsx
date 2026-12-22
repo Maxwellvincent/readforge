@@ -39,6 +39,21 @@ interface VignetteResult {
 }
 
 const LEVEL_KEY = "readforge:vignette-level";
+const RECENT_KEY = "readforge:vignette-recent";
+
+/** Topics and body systems you've had lately (this device), newest last, so new vignettes avoid them. */
+function readRecent(): { topic: string; system?: string }[] {
+  try {
+    const xs = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    return Array.isArray(xs) ? xs.filter((x) => x && typeof x.topic === "string").slice(-40) : [];
+  } catch {
+    return [];
+  }
+}
+function remember(v: Vignette) {
+  const xs = [...readRecent(), { topic: v.topic, system: v.system }].slice(-40);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(xs));
+}
 const clampLevel = (n: number) => Math.max(1, Math.min(5, n));
 
 /**
@@ -100,7 +115,14 @@ export function VignetteTrainer() {
   const level = liveLevel ?? startLevel;
 
   function fetchVignette(lvl: number) {
-    return api<Vignette>("/api/training/ai", { action: "vignette", level: lvl, topic: topic || undefined });
+    const recent = readRecent();
+    return api<Vignette>("/api/training/ai", {
+      action: "vignette",
+      level: lvl,
+      topic: topic || undefined,
+      avoidTopics: recent.map((r) => r.topic),
+      avoidSystems: recent.slice(-5).flatMap((r) => (r.system ? [r.system] : [])),
+    });
   }
 
   // From the dashboard plan (/train/vignette?start=1): start the block straight away.
@@ -127,6 +149,7 @@ export function VignetteTrainer() {
       const vig = await (pre ?? fetchVignette(lvl));
       nextV.current = null;
       nextLevel.current = null;
+      remember(vig); // before the next one is fetched, so it steers clear of this one
       setV(vig);
       setIndex(i);
       setTask("");
@@ -294,7 +317,9 @@ export function VignetteTrainer() {
       {phase !== "setup" && phase !== "summary" && v && (
         <div className="flex justify-between text-sm text-muted-foreground mb-3 font-mono">
           <span>
-            Question {index + 1}/{blockSize} · level {level} · {v.topic}
+            Question {index + 1}/{blockSize} · level {level}
+            {/* The topic would give the answer away, so it shows only once you've answered. */}
+            {phase === "feedback" && ` · ${v.topic}`}
           </span>
           <span>{fmt(clock.seconds)}</span>
         </div>
