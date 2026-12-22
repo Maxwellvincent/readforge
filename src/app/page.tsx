@@ -14,7 +14,7 @@ const features = [
     icon: Zap,
     title: "Speed Reading Trainer",
     description:
-      "RSVP (Rapid Serial Visual Presentation) trainer from 100–1000 WPM. Focus-line mode. Track your WPM growth over time. Build reading reflexes.",
+      "A one-word-at-a-time pacing and focus drill (RSVP), with a quiz after each run so speed never outpaces understanding.",
     color: "text-[var(--sand-ink)]",
     bg: "bg-card",
   },
@@ -30,7 +30,7 @@ const features = [
     icon: Target,
     title: "MCAT CARS Prep Mode",
     description:
-      "Full 9-passage, 90-minute CARS sessions. All 8 question types: Main Idea, Key Idea, Inference, Support, Weaken, Analogy, Detail, Purpose — with detailed explanations.",
+      "Timed CARS-style practice. All 8 question types: Main Idea, Key Idea, Inference, Support, Weaken, Analogy, Detail, Purpose — with detailed explanations.",
     color: "text-[var(--rose-ink)]",
     bg: "bg-card",
   },
@@ -56,7 +56,7 @@ const stats = [
   { value: "9", label: "Article Sources" },
   { value: "10", label: "Grammar Modules" },
   { value: "8", label: "CARS Question Types" },
-  { value: "1000", label: "Max WPM Training" },
+  { value: "19", label: "Skills Tracked" },
 ];
 
 export default function LandingPage() {
@@ -99,10 +99,9 @@ export default function LandingPage() {
           Destroy CARS.
         </h1>
         <p className="text-lg text-muted-foreground max-w-2xl mx-auto mb-10 leading-relaxed">
-          Built on the exact methodology used by Cambridge Learning Center — the
-          gold standard for MCAT CARS preparation. Grammar-first. Rhetoric-driven.
-          AI-powered. The platform that turns reading from a struggle into a
-          superpower.
+          Read real passages, explain them from memory, and come back to them
+          later. Practice for comprehension, recall and clinical vignettes, with
+          grammar lessons in the Cambridge Learning Center style.
         </p>
         <div className="flex flex-col sm:flex-row gap-3 justify-center">
           <Link
@@ -123,7 +122,7 @@ export default function LandingPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-6 mt-16 max-w-2xl mx-auto">
           {stats.map((s) => (
             <div key={s.label} className="text-center">
-              <p className="text-3xl font-bold text-foreground">{s.value}+</p>
+              <p className="text-3xl font-bold text-foreground">{s.value}</p>
               <p className="text-sm text-muted-foreground mt-1">{s.label}</p>
             </div>
           ))}
@@ -138,8 +137,7 @@ export default function LandingPage() {
               The Cambridge Learning Method
             </h2>
             <p className="text-muted-foreground leading-relaxed mb-4">
-              Cambridge Learning Center discovered that reading comprehension
-              failure starts at the sentence level — not the passage level. When
+              Cambridge Learning Center teaches reading from the sentence up. When
               you can&apos;t find the{" "}
               <span className="text-foreground font-medium">Key Clause</span>{" "}
               (Subject → Verb → Complement) of a complex sentence, you lose the

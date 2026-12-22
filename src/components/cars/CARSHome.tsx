@@ -31,12 +31,12 @@ const MODES = [
   {
     id: "timed",
     title: "Timed CARS Session",
-    description: "Full MCAT simulation: 3 passages, 90-second reading per passage, 6 questions each. Cambridge stacking technique recommended.",
+    description: "3 passages on a 90-minute clock. The real section fits 9 passages and 53 questions into that time, so aim for about 10 minutes a passage.",
     icon: Clock,
     color: "text-[var(--sand-ink)]",
     bg: "bg-card",
     border: "hover:border-border",
-    badge: "MCAT simulation",
+    badge: "Timed",
   },
   {
     id: "diagnostic",

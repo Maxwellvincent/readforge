@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "ReadForge — Master Reading Comprehension & MCAT CARS",
   description:
-    "AI-powered reading comprehension platform built on Cambridge Learning methodology. Improve speed, comprehension, and dominate MCAT CARS.",
+    "Reading comprehension training: real passages, recall from memory, spaced review and clinical vignettes.",
   keywords: ["MCAT CARS", "reading comprehension", "speed reading", "CARS prep"],
 };
 
