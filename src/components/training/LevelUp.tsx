@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Award, CheckCircle2, ChevronRight, Compass, Flame, GraduationCap, TrendingUp, XCircle } from "lucide-react";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { LevelQuestion } from "@/lib/levels/ai";
 import type { HistoryDay, SkillState } from "@/lib/levels/store";
 import type { ToLearn } from "@/lib/levels/toLearn";
@@ -22,6 +21,7 @@ import {
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { SKILL_MODULES } from "@/lib/levels/cambridge";
+import { GrowthProjection } from "./GrowthProjection";
 import { api, ErrorBox, GhostButton, PageHeader, Panel, PrimaryButton } from "./shared";
 
 type History = HistoryDay[];
@@ -101,20 +101,7 @@ export function LevelUp() {
         </Panel>
       </div>
 
-      {history.length > 1 && (
-        <Panel className="mb-6">
-          <p className="font-semibold mb-3">Growth</p>
-          <ResponsiveContainer width="100%" height={200}>
-            <LineChart data={history}>
-              <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-              <XAxis dataKey="day" tickFormatter={(d: string) => d.slice(5)} fontSize={12} />
-              <YAxis domain={[0, 100]} fontSize={12} />
-              <Tooltip />
-              <Line type="monotone" dataKey="overall" name="Overall" stroke="#fb923c" strokeWidth={2} dot={false} />
-            </LineChart>
-          </ResponsiveContainer>
-        </Panel>
-      )}
+      {states && <GrowthProjection history={history} states={states} onPractice={(skill) => setView({ kind: "practice", skill })} />}
 
       {states && history.length > 0 && <WeeklyReport history={history} states={states} onPractice={(skill) => setView({ kind: "practice", skill })} />}
 
