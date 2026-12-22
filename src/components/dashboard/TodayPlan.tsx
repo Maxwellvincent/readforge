@@ -92,19 +92,11 @@ export function TodayPlan({ data, weakest, practicedToday }: { data: TodayData; 
           vignette,
           {
             key: "reading",
-            label: "Read for interest",
-            why: "A book from My Books or an article from your interests. Select words you don't know to save them.",
-            minutes: 10,
+            label: "Read for enjoyment",
+            why: "A book from My Books or an article from your interests. Lots of real reading builds comprehension more than any speed drill. Select words you don't know to save them.",
+            minutes: 20,
             href: "/books",
             done: did(data.activity.reading),
-          },
-          {
-            key: "speed",
-            label: "Speed Trainer (Ramp)",
-            why: "Ramp from your current pace toward your target; it only levels up after a 70%+ quiz.",
-            minutes: 10,
-            href: "/speed",
-            done: did(data.activity.speed),
           },
         ];
 
