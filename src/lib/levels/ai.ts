@@ -1,6 +1,6 @@
 import { askJSON } from "@/lib/training/ai";
 import { SKILL_BY_ID, type LevelSkillId } from "./skills";
-import { answerIndex, choiceList, questionList, relabelExplanation } from "./normalize";
+import { answerIndex, CHOICE_RULES, choiceList, questionList, relabelExplanation, repetitiveChoices } from "./normalize";
 import { realPassages, targetWords, type PassageSource } from "./sources";
 
 export interface LevelQuestion {
@@ -31,13 +31,13 @@ export async function generateQuestions(
 ): Promise<LevelQuestion[]> {
   const skill = SKILL_BY_ID[skillId];
   if (!skill) throw new Error("Unknown skill");
-  if (!skill.passage) return writeQuestions(skillId, difficulty, count, avoid);
+  if (!skill.passage) return (await writeQuestions(skillId, difficulty, count + 1, avoid)).slice(0, count);
   const real = await realPassages(uid, skillId, difficulty, count).catch(() => []);
   const [onReal, written] = await Promise.all([
     real.length ? questionsOnPassages(skillId, difficulty, real) : Promise.resolve([]),
-    real.length < count ? writeQuestions(skillId, difficulty, count - real.length, avoid) : Promise.resolve([]),
+    real.length < count ? writeQuestions(skillId, difficulty, count - real.length + 1, avoid) : Promise.resolve([]),
   ]);
-  return [...onReal, ...written.map((q) => ({ ...q, aiWritten: true }))];
+  return [...onReal, ...written.map((q) => ({ ...q, aiWritten: true }))].slice(0, count);
 }
 
 /** One question on each real passage. The passage text is kept exactly as published. */
@@ -48,7 +48,8 @@ ${LEVEL_GUIDE}
 
 What to test: ${skill.prompt.replace(/The passage is a short original piece of literary fiction or a personal essay\.\s*/, "")}
 The excerpts are cut from longer works, so ask only what the excerpt itself supports. Do not rely on knowing the rest of the book or paper.
-Exactly 4 choices, one clearly best answer. Explanations: 1-2 sentences, citing words from the excerpt, on why the answer is right and the most tempting distractor is wrong. Choices are shuffled before display, so in explanations refer to choices by quoting their words, never by number or letter.
+${CHOICE_RULES}
+Explanations: 1-2 sentences, citing words from the excerpt, on why the answer is right and the most tempting distractor is wrong. Choices are shuffled before display, so in explanations refer to choices by quoting their words, never by number or letter.
 
 ${passages.map((p, i) => `EXCERPT ${i + 1} (${p.source.title}${p.source.author ? `, ${p.source.author}` : ""}):\n${p.text}`).join("\n\n")}
 
@@ -62,7 +63,7 @@ Return JSON: [{ "excerpt": <1-${passages.length}>, "question": "...", "choices":
       const choices = choiceList(q.choices ?? q.options);
       const answer = choices ? answerIndex(q, choices) : null;
       const question = String(q.question ?? q.stem ?? "").trim();
-      if (!p || !choices || answer === null || !question || used.has(passages.indexOf(p))) return null;
+      if (!p || !choices || answer === null || !question || repetitiveChoices(choices) || used.has(passages.indexOf(p))) return null;
       used.add(passages.indexOf(p));
       return { question, choices, answer, explanation: String(q.explanation ?? ""), difficulty, passage: p.text, source: p.source };
     })
@@ -77,7 +78,8 @@ ${LEVEL_GUIDE}
 
 What to test: ${skill.prompt}
 ${skill.passage ? `Each question needs its own original passage of about ${targetWords(difficulty)} words in "passage". Vary topics (science, medicine, history, philosophy, social science).` : `Put any example sentence inside "question" (no passage).`}
-Exactly 4 choices, one clearly best answer. Explanations: 1-2 sentences on why the answer is right and the most tempting distractor is wrong. Choices are shuffled before display, so in explanations refer to choices by quoting their words, never by number or letter.
+${CHOICE_RULES}
+Explanations: 1-2 sentences on why the answer is right and the most tempting distractor is wrong. Choices are shuffled before display, so in explanations refer to choices by quoting their words, never by number or letter.
 ${avoid.length ? `Do not repeat these questions:\n${avoid.slice(-15).map((q) => `- ${q.slice(0, 100)}`).join("\n")}` : ""}
 
 Return JSON: [{ ${skill.passage ? `"passage": "...", ` : ""}"question": "...", "choices": ["...","...","...","..."], "answer": <0-3>, "explanation": "..." }]`;
@@ -87,7 +89,8 @@ Return JSON: [{ ${skill.passage ? `"passage": "...", ` : ""}"question": "...", "
       const choices = choiceList(q.choices ?? q.options);
       const answer = choices ? answerIndex(q, choices) : null;
       const question = String(q.question ?? q.stem ?? "").trim();
-      if (!choices || answer === null || !question) return null;
+      // Passage questions with near-identical choices test nothing; grammar choices may legitimately differ by a word.
+      if (!choices || answer === null || !question || (skill.passage && repetitiveChoices(choices))) return null;
       return {
         question,
         choices,
