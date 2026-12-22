@@ -1,6 +1,6 @@
 import { askJSON } from "@/lib/training/ai";
 import { SKILL_BY_ID, type LevelSkillId } from "./skills";
-import { answerIndex, choiceList, questionList } from "./normalize";
+import { answerIndex, choiceList, questionList, relabelExplanation } from "./normalize";
 
 export interface LevelQuestion {
   passage?: string;
@@ -21,7 +21,7 @@ ${LEVEL_GUIDE}
 
 What to test: ${skill.prompt}
 ${skill.passage ? `Each question needs its own original passage of ${difficulty <= 2 ? "60-100" : difficulty <= 4 ? "100-160" : "150-220"} words in "passage". Vary topics (science, medicine, history, philosophy, social science).` : `Put any example sentence inside "question" (no passage).`}
-Exactly 4 choices, one clearly best answer. Explanations: 1-2 sentences on why the answer is right and the most tempting distractor is wrong.
+Exactly 4 choices, one clearly best answer. Explanations: 1-2 sentences on why the answer is right and the most tempting distractor is wrong. Choices are shuffled before display, so in explanations refer to choices by quoting their words, never by number or letter.
 ${avoid.length ? `Do not repeat these questions:\n${avoid.slice(-15).map((q) => `- ${q.slice(0, 100)}`).join("\n")}` : ""}
 
 Return JSON: [{ ${skill.passage ? `"passage": "...", ` : ""}"question": "...", "choices": ["...","...","...","..."], "answer": <0-3>, "explanation": "..." }]`;
@@ -48,5 +48,5 @@ Return JSON: [{ ${skill.passage ? `"passage": "...", ` : ""}"question": "...", "
 // Models favour putting the answer first; shuffle so position carries no hint.
 function shuffleChoices(q: LevelQuestion): LevelQuestion {
   const order = [0, 1, 2, 3].sort(() => Math.random() - 0.5);
-  return { ...q, choices: order.map((i) => q.choices[i]), answer: order.indexOf(q.answer) };
+  return { ...q, choices: order.map((i) => q.choices[i]), answer: order.indexOf(q.answer), explanation: relabelExplanation(q.explanation, order) };
 }
