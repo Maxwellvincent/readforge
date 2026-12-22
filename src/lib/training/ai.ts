@@ -145,7 +145,52 @@ LECTURE:
 ${text.slice(0, 30000)}
 
 Return: [{ "title": "<short topic name>", "text": "<original text of the section>" }]`;
-  return askJSON<LectureSection[]>(prompt, 8000);
+  try {
+    const sections = sectionList(await askJSON<unknown>(prompt, 8000));
+    if (sections.length) return sections;
+  } catch (err) {
+    console.error("chunkLecture: AI split failed, splitting by paragraphs", err);
+  }
+  return splitByParagraphs(text);
+}
+
+/**
+ * Models don't always return a bare array: accept {"sections": [...]}, a single
+ * section, and "content"/"heading" instead of "text"/"title". Drops empty sections.
+ */
+export function sectionList(raw: unknown): LectureSection[] {
+  let list: unknown = raw;
+  if (list && typeof list === "object" && !Array.isArray(list)) {
+    const o = list as Record<string, unknown>;
+    const key = ["sections", "items", "data", "result", "chunks"].find((k) => Array.isArray(o[k]));
+    list = key ? o[key] : [o];
+  }
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((x, i) => {
+      const o = (x ?? {}) as Record<string, unknown>;
+      const text = String(o.text ?? o.content ?? o.body ?? "").trim();
+      const title = String(o.title ?? o.heading ?? o.topic ?? `Section ${i + 1}`).trim();
+      return { title: title.slice(0, 200), text };
+    })
+    .filter((s) => s.text.split(/\s+/).length >= 15)
+    .slice(0, 12);
+}
+
+/** Fallback when the AI split fails: whole paragraphs grouped into ~250-word sections. */
+function splitByParagraphs(text: string): LectureSection[] {
+  const paras = text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const out: LectureSection[] = [];
+  let cur = "";
+  for (const p of paras) {
+    cur = cur ? `${cur}\n\n${p}` : p;
+    if (cur.split(/\s+/).length >= 250) {
+      out.push({ title: `Part ${out.length + 1}`, text: cur });
+      cur = "";
+    }
+  }
+  if (cur.split(/\s+/).length >= 40 || !out.length) out.push({ title: `Part ${out.length + 1}`, text: cur });
+  return out.slice(0, 12);
 }
 
 export interface LadderItem {

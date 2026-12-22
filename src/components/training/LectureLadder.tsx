@@ -67,6 +67,7 @@ export function LectureLadder() {
   const [error, setError] = useState<string | null>(null);
   // The saved copy of this lecture, so you can come back to it.
   const [lectureId, setLectureId] = useState<string | null>(null);
+  const autoTitle = useRef("");
   const session = useStopwatch(phase !== "setup" && phase !== "sections");
   const reading = useStopwatch(phase === "read");
 
@@ -108,7 +109,8 @@ export function LectureLadder() {
       const res = await fetch("/api/training/lecture", { method: "POST", body: form });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Upload failed");
-      const title = lectureTitle || (file?.name.replace(/\.[^.]+$/, "") ?? "Lecture");
+      if (!Array.isArray(data.sections) || !data.sections.length) throw new Error("Couldn't split that lecture into sections. Try again, or paste the text.");
+      const title = lectureTitle.trim() || (file ? titleFromFile(file.name) : "Lecture");
       setSections(data.sections);
       setLectureTitle(title);
       setDoneSections(new Set());
@@ -301,7 +303,15 @@ export function LectureLadder() {
             <label className="flex items-center gap-3 border border-dashed border-border rounded-xl px-4 py-4 cursor-pointer hover:bg-accent">
               <Upload className="w-4 h-4" />
               <span className="text-sm">{file ? file.name : "Choose a PDF or .txt file"}</span>
-              <input type="file" accept=".pdf,.txt,.md" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              <input type="file" accept=".pdf,.txt,.md" className="hidden" onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null;
+                  setFile(f);
+                  // Fill the title from the file name, unless you've typed your own.
+                  if (f && (!lectureTitle.trim() || lectureTitle === autoTitle.current)) {
+                    autoTitle.current = titleFromFile(f.name);
+                    setLectureTitle(autoTitle.current);
+                  }
+                }} />
             </label>
           </div>
           <div>
@@ -504,6 +514,18 @@ export function LectureLadder() {
         </div>
       )}
     </div>
+  );
+}
+
+/** "Renal_Physiology-Lecture 3 (2).pdf" → "Renal Physiology Lecture 3" */
+function titleFromFile(name: string) {
+  return (
+    name
+      .replace(/\.[^.]+$/, "")
+      .replace(/\s*\(\d+\)$/, "")
+      .replace(/[_-]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim() || "Lecture"
   );
 }
 
