@@ -68,3 +68,35 @@ export function relabelExplanation(text: string, order: number[]): string {
   });
   return out;
 }
+
+/** Prompt rules for answer choices, shared by every multiple-choice generator. */
+export const CHOICE_RULES = `Answer choices:
+- Exactly 4, one clearly best. Each wrong choice fails for its own different, believable reason (a misread, an unsupported leap, a missing key piece, the wrong order). Never two wrong choices that fail the same way.
+- Word every choice differently. Do not start all choices with the same phrase or repeat the stem's wording in each; put shared context in the question instead. No two choices may differ by only a word or two, except when the question asks which version of a sentence is correct, where the versions differ only at the point being tested.
+- Keep choices about the same length, so length gives nothing away.
+- No self-contradictory or illogical choices (e.g. "consistent with X, but this rules out X"). A wrong choice should be tempting to someone who read carelessly, not obviously absurd.`;
+
+function words(s: string): string[] {
+  return s.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, " ").split(/\s+/).filter(Boolean);
+}
+
+/**
+ * True when the choices are too alike to be a fair question: two choices that
+ * share almost all their words, or all four opening with the same long phrase.
+ */
+export function repetitiveChoices(choices: string[]): boolean {
+  const sets = choices.map((c) => new Set(words(c)));
+  for (let i = 0; i < sets.length; i++) {
+    for (let j = i + 1; j < sets.length; j++) {
+      const a = sets[i];
+      const b = sets[j];
+      const shared = [...a].filter((w) => b.has(w)).length;
+      const union = new Set([...a, ...b]).size;
+      if (union >= 6 && shared / union >= 0.8) return true;
+    }
+  }
+  const lists = choices.map(words);
+  let common = 0;
+  while (lists.every((l) => l[common] !== undefined && l[common] === lists[0][common])) common++;
+  return common >= 6;
+}
