@@ -32,7 +32,7 @@ export async function POST(request: Request) {
       if (!SKILL_BY_ID[skill]) return Response.json({ error: "Unknown skill" }, { status: 400 });
       const state = await getState(user.uid, skill);
       const difficulty = difficultyFor(state.score);
-      const questions = await generateQuestions(skill, difficulty, 5, state.recent);
+      const questions = await generateQuestions(skill, difficulty, 5, state.recent, user.uid);
       if (!questions.length) return Response.json({ error: "The AI didn't return usable questions. Try again." }, { status: 502 });
       return Response.json({ difficulty, questions });
     }
@@ -45,7 +45,7 @@ export async function POST(request: Request) {
       // One slow or unreadable reply shouldn't sink the whole test.
       const settled = await Promise.allSettled(
         skills.map(async (s) => {
-          const [easy, hard] = await Promise.all([generateQuestions(s.id, 2, 1), generateQuestions(s.id, 4, 1)]);
+          const [easy, hard] = await Promise.all([generateQuestions(s.id, 2, 1, [], user.uid), generateQuestions(s.id, 4, 1, [], user.uid)]);
           return { skill: s.id, easy: easy[0] ?? null, hard: hard[0] ?? null };
         })
       );

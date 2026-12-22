@@ -10,6 +10,8 @@ export interface PaperSummary {
   date: string;
   abstract: string;
   url: string;
+  /** "Smith J, Lee K, et al." */
+  authors?: string;
 }
 
 /** Newest PubMed papers (with abstracts) matching any of the interests. */
@@ -96,7 +98,11 @@ export function parsePubmedXml(xml: string): PaperSummary[] {
         .join("\n\n");
       const date = paperDate(a);
       const journalXml = a.match(/<Journal>([\s\S]*?)<\/Journal>/)?.[1] ?? "";
+      const names = [...a.matchAll(/<Author\b[^>]*>([\s\S]*?)<\/Author>/g)]
+        .map(([, x]) => [tag(x, "LastName"), tag(x, "Initials")].filter(Boolean).join(" ") || tag(x, "CollectiveName"))
+        .filter(Boolean);
       return {
+        authors: names.length > 3 ? `${names.slice(0, 3).join(", ")}, et al.` : names.join(", "),
         pmid,
         title: tag(a, "ArticleTitle"),
         journal: tag(journalXml, "Title"),
