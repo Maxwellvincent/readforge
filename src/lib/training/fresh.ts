@@ -45,7 +45,7 @@ export interface InterestTopic {
   source: "openalex" | "pubmed";
 }
 
-function shuffle<T>(xs: T[]): T[] {
+export function shuffle<T>(xs: T[]): T[] {
   const a = [...xs];
   for (let i = a.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -86,7 +86,7 @@ async function feedArticles(feeds = RSS_FEEDS, perFeed = 15): Promise<Article[]>
 }
 
 // Most feeds only carry a short teaser, so fall back to the full page.
-async function articleText(a: Article): Promise<string | null> {
+export async function articleText(a: Article): Promise<string | null> {
   if (wordCount(a.content) >= MIN_WORDS + 40) return a.content;
   try {
     const full = await extractArticleText(a.source_url, 7000);

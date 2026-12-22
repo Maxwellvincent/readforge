@@ -398,6 +398,34 @@ function ScoreBar({ score }: { score: number }) {
   );
 }
 
+/** Where the passage comes from: title, author and source, or a plain AI-written label. */
+function PassageCredit({ q }: { q: LevelQuestion }) {
+  const s = q.source;
+  if (!s) {
+    return (
+      <p className="mt-3 pt-3 border-t border-border text-xs text-muted-foreground">
+        {q.aiWritten ? "Practice passage written by AI, not from a published source." : null}
+      </p>
+    );
+  }
+  const where = [s.name, s.date?.slice(0, 4)].filter(Boolean).join(", ");
+  return (
+    <p data-capture-source={s.title} className="mt-3 pt-3 border-t border-border text-xs text-muted-foreground">
+      From <i className="text-foreground/80">{s.title}</i>
+      {s.author ? ` by ${s.author}` : ""}
+      {where ? ` · ${where}` : ""}
+      {s.url && (
+        <>
+          {" · "}
+          <a href={s.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">
+            {s.kind === "paper" ? "Read the paper" : s.kind === "book" ? "Read the book free" : "Read the full article"}
+          </a>
+        </>
+      )}
+    </p>
+  );
+}
+
 function QuestionCard({
   q,
   picked,
@@ -409,7 +437,12 @@ function QuestionCard({
 }) {
   return (
     <div className="space-y-4">
-      {q.passage && <p className="reading bg-muted/30 rounded-xl p-4 whitespace-pre-line">{q.passage}</p>}
+      {q.passage && (
+        <div className="bg-muted/30 rounded-xl p-4">
+          <p className="reading whitespace-pre-line">{q.passage}</p>
+          <PassageCredit q={q} />
+        </div>
+      )}
       <p className="reading-sm font-medium whitespace-pre-line">{q.question.replace(/\*\*(.+?)\*\*/g, "“$1”")}</p>
       <div className="space-y-2">
         {q.choices.map((c, i) => (
