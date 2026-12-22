@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BookA, Brain, Plus, RotateCcw, Trash2, Trophy } from "lucide-react";
+import { BookA, Bookmark, Brain, Plus, RotateCcw, Trash2, Trophy } from "lucide-react";
 import type { WordInfo } from "@/lib/vocab/ai";
-import type { WordEntry } from "@/lib/vocab/store";
+import type { InboxEntry, WordEntry } from "@/lib/vocab/store";
 import {
   GENERAL_TOPICS,
   GRADE_LABELS,
@@ -19,7 +19,7 @@ import { RootsDeck } from "./RootsDeck";
 import { WordPacks } from "./WordPacks";
 import { api, ErrorBox, GhostButton, PageHeader, Panel, PrimaryButton, ScorePill, TextArea } from "./shared";
 
-type Tab = "review" | "add" | "words" | "roots" | "packs";
+type Tab = "review" | "saved" | "add" | "words" | "roots" | "packs";
 
 function isDue(w: WordEntry, now: number) {
   return !w.mastered && new Date(w.dueAt).getTime() <= now;
@@ -35,6 +35,7 @@ function days(d: number) {
 export function WordBank() {
   const [tab, setTab] = useState<Tab>("review");
   const [words, setWords] = useState<WordEntry[] | null>(null);
+  const [inbox, setInbox] = useState<InboxEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -44,6 +45,7 @@ export function WordBank() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
       setWords(data.words);
+      setInbox(data.inbox ?? []);
       setNow(Date.now());
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load your words");
@@ -78,6 +80,7 @@ export function WordBank() {
         {(
           [
             ["review", `Review${due.length ? ` (${due.length})` : ""}`],
+            ["saved", `Saved${inbox.length ? ` (${inbox.length})` : ""}`],
             ["add", "Add a word"],
             ["words", "My words"],
             ["roots", "Roots"],
@@ -100,6 +103,8 @@ export function WordBank() {
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : tab === "review" ? (
         <ReviewQueue due={due} onDone={load} onAdd={() => setTab("add")} />
+      ) : tab === "saved" ? (
+        <SavedForLater inbox={inbox} onChange={load} />
       ) : tab === "add" ? (
         <Panel>
           <AddWordForm
@@ -114,6 +119,93 @@ export function WordBank() {
         <WordPacks words={words} onChange={load} />
       ) : (
         <WordList words={words} onChange={load} />
+      )}
+    </div>
+  );
+}
+
+/** Words you tapped "Save word" on while reading. Define them when you're ready. */
+function SavedForLater({ inbox, onChange }: { inbox: InboxEntry[]; onChange: () => void }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(0);
+  const PER = 12;
+  const shown = inbox.filter((e) => !q || e.word.toLowerCase().includes(q.toLowerCase()) || e.source.toLowerCase().includes(q.toLowerCase()));
+  const pages = Math.max(1, Math.ceil(shown.length / PER));
+  const slice = shown.slice(page * PER, page * PER + PER);
+
+  async function remove(id: string) {
+    await api("/api/vocab", { action: "inbox-remove", id }).catch(() => {});
+    onChange();
+  }
+
+  if (!inbox.length) {
+    return (
+      <Panel>
+        <p className="text-sm text-muted-foreground flex items-start gap-2">
+          <Bookmark className="w-4 h-4 mt-0.5 shrink-0" />
+          Nothing saved yet. While reading anywhere in ReadForge, select a word and tap <b>Save word</b>. It lands here so you can define it later, no meaning needed yet.
+        </p>
+      </Panel>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      <input
+        value={q}
+        onChange={(e) => {
+          setQ(e.target.value);
+          setPage(0);
+        }}
+        placeholder="Search saved words or where you found them"
+        className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+      />
+      {slice.map((e) => (
+        <Panel key={e.id}>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="font-semibold text-lg">{e.word}</p>
+              {e.context && <p className="text-sm text-muted-foreground italic mt-1">&ldquo;{e.context}&rdquo;</p>}
+              <p className="text-xs text-muted-foreground mt-1">
+                {e.source || "Reading"} · {new Date(e.createdAt).toLocaleDateString()}
+              </p>
+            </div>
+            <div className="flex gap-2 shrink-0">
+              <GhostButton onClick={() => setOpen(open === e.id ? null : e.id)}>{open === e.id ? "Close" : "Define"}</GhostButton>
+              <button onClick={() => remove(e.id)} aria-label="Remove" className="text-muted-foreground hover:text-destructive">
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+          {open === e.id && (
+            <div className="mt-4 border-t border-border pt-4">
+              <AddWordForm
+                initialWord={e.word}
+                context={e.context}
+                source={e.source}
+                autoLookUp
+                onSaved={() => {
+                  setOpen(null);
+                  onChange();
+                }}
+              />
+            </div>
+          )}
+        </Panel>
+      ))}
+      {pages > 1 && (
+        <div className="flex items-center justify-center gap-3 text-sm">
+          <GhostButton onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0}>
+            Prev
+          </GhostButton>
+          <span className="text-muted-foreground">
+            {page + 1} / {pages}
+          </span>
+          <GhostButton onClick={() => setPage((p) => Math.min(pages - 1, p + 1))} disabled={page >= pages - 1}>
+            Next
+          </GhostButton>
+        </div>
       )}
     </div>
   );

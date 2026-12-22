@@ -260,3 +260,15 @@
     scroll-behavior: auto !important;
   }
 }
+/* Reading text: passages, stems, questions and answers. Darker than body copy,
+   and scaled by the reader's text-size setting (Sidebar → Text size). */
+.reading {
+  color: var(--foreground);
+  font-size: calc(17px * var(--reading-scale, 1));
+  line-height: 1.75;
+}
+.reading-sm {
+  color: var(--foreground);
+  font-size: calc(16px * var(--reading-scale, 1));
+  line-height: 1.6;
+}

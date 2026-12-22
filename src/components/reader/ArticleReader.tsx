@@ -14,7 +14,6 @@ import {
 import type { Article, KeyClauseAnalysis, CARSQuestion } from "@/types";
 import { RSVPModal } from "./RSVPModal";
 import { SteppedQuiz, fromCars } from "@/components/quiz/SteppedQuiz";
-import { WordCapture } from "@/components/training/WordCapture";
 import { detectRhetoricalCues, isKeySentence } from "@/lib/cambridge/rhetorical-cues";
 import {
   analyzeKeyClause,
@@ -171,7 +170,7 @@ export function ArticleReader({ article }: Props) {
   function renderParagraph(paragraph: string, paraIndex: number) {
     const sentences = splitIntoSentences(paragraph);
     return (
-      <p key={paraIndex} className="mb-6">
+      <p key={paraIndex} className="reading mb-6">
         {sentences.map((sentence, sentIdx) => {
           const key = `${paraIndex}-${sentIdx}`;
           const keySent = isKeySentence(sentence);
@@ -225,7 +224,7 @@ export function ArticleReader({ article }: Props) {
 
   return (
     <div className="min-h-screen">
-      <WordCapture source={article.source} />
+      <span hidden data-capture-source={article.source} />
       {/* RSVP overlay */}
       {rsvpOpen && (
         <RSVPModal

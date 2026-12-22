@@ -246,9 +246,9 @@ export function AdaptivePractice({
           </div>
 
           <div className="mb-4 bg-muted/40 rounded-xl p-4">
-            <p className="text-sm italic leading-relaxed">&ldquo;{q.sentence}&rdquo;</p>
+            <p className="reading italic">&ldquo;{q.sentence}&rdquo;</p>
           </div>
-          <p className="font-semibold mb-4">{q.question}</p>
+          <p className="reading-sm font-semibold mb-4">{q.question}</p>
 
           <div className="space-y-2 mb-4">
             {q.choices.map((c, i) => {
@@ -260,7 +260,7 @@ export function AdaptivePractice({
                   key={i}
                   onClick={() => choose(i)}
                   disabled={picked !== null}
-                  className={`w-full text-left px-4 py-3 rounded-xl border text-sm transition-colors ${style}`}
+                  className={`w-full text-left px-4 py-3 rounded-xl border reading-sm transition-colors ${style}`}
                 >
                   {c}
                 </button>

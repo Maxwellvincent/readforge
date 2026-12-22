@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ChevronLeft, ChevronRight, GraduationCap } from "lucide-react";
 import type { BookMeta } from "@/lib/books/store";
-import { WordCapture } from "@/components/training/WordCapture";
 import { GhostButton } from "@/components/training/shared";
 
 interface Chapter {
@@ -138,7 +137,7 @@ export function BookReader({ id }: { id: string }) {
 
   return (
     <div className="min-h-screen">
-      <WordCapture source={book.title} />
+      <span hidden data-capture-source={book.title} />
       <div className="sticky top-0 z-40 bg-background/95 backdrop-blur-sm border-b border-border">
         <div className="max-w-3xl mx-auto px-6 h-14 flex items-center gap-3">
           <Link href="/books" className="text-muted-foreground hover:text-foreground" aria-label="Back to My Books">
@@ -174,7 +173,7 @@ export function BookReader({ id }: { id: string }) {
               </GhostButton>
             </div>
             {paragraphs.map((p, i) => (
-              <p key={i} data-para={i} className="leading-8 text-[17px] mb-5">
+              <p key={i} data-para={i} className="reading mb-5">
                 {p}
               </p>
             ))}

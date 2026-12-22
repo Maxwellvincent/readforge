@@ -97,3 +97,40 @@ export async function setCategories(uid: string, cats: Record<string, { category
   for (const [id, c] of Object.entries(cats)) batch.update(words(uid).doc(id), cleanCategory(c.category, c.topic));
   await batch.commit();
 }
+
+// "Saved for later": words you highlighted while reading, not yet defined or scheduled.
+export interface InboxEntry {
+  id: string;
+  word: string;
+  context: string;
+  source: string;
+  createdAt: string;
+}
+
+function inbox(uid: string) {
+  return adminDb().collection("users").doc(uid).collection("wordInbox");
+}
+
+export async function listInbox(uid: string): Promise<InboxEntry[]> {
+  const snap = await inbox(uid).orderBy("createdAt", "desc").limit(500).get();
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<InboxEntry, "id">) }));
+}
+
+export async function addToInbox(uid: string, entry: { word: string; context?: string; source?: string }) {
+  const word = entry.word.trim().slice(0, 60);
+  const id = wordId(word);
+  const ref = inbox(uid).doc(id);
+  const existing = await ref.get();
+  const data = {
+    word,
+    context: String(entry.context ?? "").slice(0, 600),
+    source: String(entry.source ?? "").slice(0, 200),
+    createdAt: existing.exists ? (existing.data()!.createdAt as string) : new Date().toISOString(),
+  };
+  await ref.set(data);
+  return { id, ...data };
+}
+
+export async function removeFromInbox(uid: string, idOrWord: string) {
+  await inbox(uid).doc(idOrWord).delete();
+}
