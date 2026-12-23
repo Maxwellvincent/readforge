@@ -221,7 +221,7 @@ export function TextPicker({ kind, selectedKey, onPick }: { kind: TextKind; sele
         <>
           {list.fallback && (
             <p className="text-sm text-[var(--sand-ink)] mb-3">
-              No texts came back for these topics just now. These built-in samples are short, so they&apos;re practice only.
+              No texts came back for these topics just now. These built-in samples are short, so they&apos;re practice only. Tap New texts to try again.
             </p>
           )}
           {kind === "live" && list.texts.length > 0 && list.matched === 0 && all.length > 0 && (

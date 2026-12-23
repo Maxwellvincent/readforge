@@ -4,6 +4,8 @@
 // itself. Pages behind a teaser are never fetched here.
 import * as cheerio from "cheerio/slim";
 import Parser from "rss-parser";
+import { encodeDocId } from "@/lib/db/ids";
+import { adminDb } from "@/lib/firebase/admin";
 import { listArchive } from "@/lib/articleArchive";
 import { sectionText } from "@/lib/articleSections";
 import { classicPassage } from "@/lib/levels/sources";
@@ -23,7 +25,7 @@ const DAY = 86_400;
 const PER_PAGE = 8;
 /** Topics looked up per visit, so the list loads in seconds. A new visit draws others. */
 const TOPICS_PER_VISIT = 4;
-const DEADLINE_MS = 20_000;
+const DEADLINE_MS = 10_000;
 
 /** Feeds that publish whole articles under Creative Commons. */
 const OPEN_FEEDS: (RSSFeed & { license: string })[] = [
@@ -54,41 +56,92 @@ async function collect(run: (add: (t: SpeedText[]) => void) => Promise<void>, ms
   return [...got];
 }
 
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Fetches for one site, one at a time with a gap between, with two retries when it says "slow down". */
+function politeFetch(gapMs: number) {
+  let queue: Promise<unknown> = Promise.resolve();
+  return (url: string | URL, init: RequestInit = {}): Promise<Response> => {
+    const turn = queue.then(async () => {
+      const get = () => fetch(url, { ...init, signal: AbortSignal.timeout(8000) });
+      let res = await get();
+      for (let i = 0; i < 2 && res.status === 429; i++) {
+        await wait(Math.min(5000, Math.max(1000, Number(res.headers.get("retry-after")) * 1000 || 0)));
+        res = await get();
+      }
+      return res;
+    });
+    queue = turn.catch(() => {}).then(() => wait(gapMs));
+    return turn;
+  };
+}
+
+// NCBI allows three requests a second; Wikipedia turns away parallel ones.
+const ncbi = politeFetch(350);
+const wikipedia = politeFetch(50);
+
 // ── Wikipedia ──
 
-interface WikiPage { pageid: number; title: string; extract?: string }
+interface WikiPage { pageid: number; title: string; index?: number; extract?: string }
+type WikiPages = { query?: { pages?: WikiPage[] } };
 
 async function wiki<T>(params: Record<string, string>): Promise<T> {
   const url = `${WIKI}?${new URLSearchParams({ action: "query", format: "json", formatversion: "2", ...params })}`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(8000), headers: { "User-Agent": "readforge" }, next: { revalidate: DAY } });
+  const res = await wikipedia(url, { headers: { "User-Agent": "readforge" }, next: { revalidate: DAY } });
   if (!res.ok) throw new Error(`Wikipedia ${res.status}`);
   return (await res.json()) as T;
 }
 
-async function wikiTexts(topic: string, max: number): Promise<SpeedText[]> {
-  const found = await wiki<{ query?: { search?: WikiPage[] } }>({ list: "search", srsearch: topic, srlimit: "10" });
-  const hits = (found.query?.search ?? []).filter((p) => !/^(list|lists|outline|index) of\b|disambiguation|\bseason \d/i.test(p.title));
-  // The best match is always in the draw; the rest vary by visit.
-  const pages = [...hits.slice(0, 1), ...shuffle(hits.slice(1))].slice(0, max);
-  const texts = await Promise.all(
-    pages.map(async (p): Promise<SpeedText | null> => {
-      // Whole-page extracts come one page per request.
-      const d = await wiki<{ query?: { pages?: WikiPage[] } }>({ prop: "extracts", explaintext: "1", pageids: String(p.pageid) }).catch(() => null);
-      const section = shuffle(wikiSections(d?.query?.pages?.[0]?.extract ?? ""))[0];
-      if (!section) return null;
-      return {
-        key: `wiki:${p.pageid}:${section.title.slice(0, 60)}`,
-        title: section.title ? `${p.title}: ${section.title}` : p.title,
-        source: "Wikipedia",
-        url: `https://en.wikipedia.org/?curid=${p.pageid}`,
-        license: "CC BY-SA 4.0",
-        text: section.text,
-        level: levelOf(section.text),
-        topic,
-      };
-    })
-  );
-  return shuffle(texts.filter((t): t is SpeedText => !!t));
+/** Article introductions, plus a section from inside a couple of the best matches. */
+async function wikiTexts(topic: string, add: (t: SpeedText[]) => void): Promise<void> {
+  // One request returns up to 20 introductions, so a busy Wikipedia still gives something to read.
+  const found = await wiki<WikiPages>({
+    generator: "search", gsrsearch: topic, gsrlimit: "20", prop: "extracts", exintro: "1", explaintext: "1", exlimit: "20",
+  });
+  const pages = (found.query?.pages ?? [])
+    .filter((p) => !/^(list|lists|outline|index) of\b|disambiguation|\bseason \d/i.test(p.title))
+    .sort((a, b) => (a.index ?? 99) - (b.index ?? 99));
+  const text = (p: WikiPage, s: { title: string; text: string }): SpeedText => ({
+    key: `wiki:${p.pageid}:${s.title.slice(0, 60)}`,
+    title: s.title ? `${p.title}: ${s.title}` : p.title,
+    source: "Wikipedia",
+    url: `https://en.wikipedia.org/?curid=${p.pageid}`,
+    license: "CC BY-SA 4.0",
+    text: s.text,
+    level: levelOf(s.text),
+    topic,
+  });
+  add(pages.flatMap((p) => wikiSections(p.extract ?? "").map((s) => text(p, s))));
+  for (const p of shuffle(pages.slice(0, 5)).slice(0, 2)) {
+    // Whole-page extracts come one page per request.
+    const d = await wiki<WikiPages>({ prop: "extracts", explaintext: "1", pageids: String(p.pageid) });
+    const section = shuffle(wikiSections(d.query?.pages?.[0]?.extract ?? "").filter((s) => s.title))[0];
+    if (section) add([text(p, section)]);
+  }
+}
+
+// Wikipedia limits how often an app may ask, so each topic's passages are kept
+// for a week (speedTexts/{topic}, server only) and reused in between.
+const WIKI_KEEP_MS = 7 * DAY * 1000;
+
+async function savedWikiTexts(topic: string, add: (t: SpeedText[]) => void): Promise<void> {
+  const doc = () => adminDb().collection("speedTexts").doc(encodeDocId(topic.toLowerCase()));
+  const saved = await (async () => (await doc().get()).data() as { at: number; texts: SpeedText[] } | undefined)().catch(() => undefined);
+  const kept = (saved?.texts ?? []).map((t) => ({ ...t, topic }));
+  add(kept);
+  if (saved && kept.length >= PER_PAGE && Date.now() - saved.at < WIKI_KEEP_MS) return;
+  const fresh: SpeedText[] = [];
+  try {
+    await wikiTexts(topic, (t) => {
+      fresh.push(...t);
+      add(t);
+    });
+  } finally {
+    if (fresh.length) {
+      const texts = [...new Map([...fresh, ...kept].map((t) => [t.key, t])).values()].slice(0, 40);
+      await (async () => doc().set({ at: Date.now(), texts }))().catch((err) => console.error("Saving texts failed:", err));
+    }
+  }
 }
 
 // ── Medicine ──
@@ -170,21 +223,6 @@ export function parsePapers(xml: string, topic: string): SpeedText[] {
     });
 }
 
-let lastNcbi = 0;
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** NCBI answers 429 above three requests a second: space them out, and try once more. */
-async function ncbi(url: string | URL, init: RequestInit): Promise<Response> {
-  for (let attempt = 0; ; attempt++) {
-    const pause = lastNcbi + 400 - Date.now();
-    lastNcbi = Math.max(Date.now(), lastNcbi + 400);
-    if (pause > 0) await wait(pause);
-    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(10000) });
-    if (res.status !== 429 || attempt > 0) return res;
-    await wait(1100);
-  }
-}
-
 async function openPapers(topic: string, max: number): Promise<SpeedText[]> {
   const url = new URL(`${EUTILS}/esearch.fcgi`);
   url.search = "db=pmc&retmode=json&sort=relevance&retmax=20&tool=readforge";
@@ -194,7 +232,7 @@ async function openPapers(topic: string, max: number): Promise<SpeedText[]> {
   const ids: string[] = (await found.json())?.esearchresult?.idlist ?? [];
   if (!ids.length) return [];
   const pick = shuffle(ids).slice(0, max + 2); // spares, for papers with a short introduction
-  const res = await ncbi(`${EUTILS}/efetch.fcgi?db=pmc&retmode=xml&tool=readforge&id=${pick.join(",")}`, {});
+  const res = await ncbi(`${EUTILS}/efetch.fcgi?db=pmc&retmode=xml&tool=readforge&id=${pick.join(",")}`);
   if (!res.ok) throw new Error(`PubMed Central ${res.status}`);
   return parsePapers(await res.text(), topic).slice(0, max);
 }
@@ -207,12 +245,11 @@ export async function curatedTexts(uid: string, topics: SpeedTopics, chosen: str
   const picked = all.filter((t) => chosen.includes(t));
   const wantFiction = chosen.includes(FICTION) || !picked.length;
   const active = shuffle(picked.length ? picked : chosen.includes(FICTION) ? [] : all).slice(0, TOPICS_PER_VISIT);
-  const each = Math.max(2, Math.ceil(PER_PAGE / Math.max(1, active.length)));
 
   const seen = recentReading(uid, 200).then((r) => new Set(r.map((e) => e.articleId))).catch(() => new Set<string | null>());
   const [reference, medical, fiction] = await Promise.all([
     collect(async (add) => {
-      await Promise.all(active.map((t) => wikiTexts(t, each).then(add).catch((err) => console.error("Wikipedia failed:", err))));
+      await Promise.all(active.map((t) => savedWikiTexts(t, add).catch((err) => console.error("Wikipedia failed:", err))));
     }, DEADLINE_MS),
     // One after another: NCBI allows three requests a second.
     collect(async (add) => {
@@ -235,7 +272,8 @@ export async function curatedTexts(uid: string, topics: SpeedTopics, chosen: str
       await Promise.all(Array.from({ length: n }, async () => {
         const p = await classicPassage(320, false, new Set());
         const text = p && opening(p.text);
-        if (!p || !text) return;
+        // Some classics print slurs; one shouldn't flash up on its own.
+        if (!p || !text || /nigger/i.test(text)) return;
         add([{ key: p.key, title: p.source.title, author: p.source.author, source: p.source.name, url: p.source.url, license: "Public domain", text, level: levelOf(text), topic: FICTION }]);
       }));
     }, DEADLINE_MS),
@@ -243,16 +281,27 @@ export async function curatedTexts(uid: string, topics: SpeedTopics, chosen: str
 
   const read = await seen;
   const fresh = [...medical, ...reference, ...fiction].filter((t) => !read.has(t.key));
-  const groups = [...active, FICTION].map((t) => fresh.filter((x) => x.topic === t));
+  const groups = [...active, FICTION].map((t) => shuffle(fresh.filter((x) => x.topic === t)));
   return takeTurns(shuffle(groups), PER_PAGE);
 }
 
 const parser = new Parser({ customFields: { item: [["content:encoded", "content:encoded"]] }, timeout: 8000 });
 
+/** An article's own paragraphs, without photo captions and credits. */
+function feedText(html: string): string {
+  const $ = cheerio.load(html);
+  $("figure, figcaption, .wp-caption, .originally-published, script, style").remove();
+  return $("p").toArray().map((p) => $(p).text().replace(/\s+/g, " ").trim()).filter(Boolean).join("\n\n");
+}
+
 async function openFeed(feed: (typeof OPEN_FEEDS)[number]): Promise<Article[]> {
   try {
     const parsed = await parser.parseURL(feed.url);
-    return parsed.items.slice(0, 25).map((i) => ({ ...articleFromRSSItem(i, feed), license: feed.license }));
+    return parsed.items.slice(0, 25).map((i) => ({
+      ...articleFromRSSItem(i, feed),
+      content: feedText(i["content:encoded"] || i.content || ""),
+      license: feed.license,
+    }));
   } catch (err) {
     console.error(`Feed failed (${feed.name}):`, err);
     return [];

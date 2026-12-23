@@ -62,7 +62,8 @@ export function wikiSections(extract: string): { title: string; text: string }[]
       .filter((l) => !l.startsWith("=") && words(l) >= 12)
       .join("\n\n");
     const passage = opening(text);
-    if (passage) out.push({ title, text: passage });
+    // A lowercase start means a formula or list was cut off the front.
+    if (passage && !/^[a-z]/.test(passage)) out.push({ title, text: passage });
   }
   return out;
 }
