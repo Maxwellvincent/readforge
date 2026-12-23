@@ -6,11 +6,14 @@ import { BookOpen, Trash2, Upload } from "lucide-react";
 import type { BookMeta } from "@/lib/books/store";
 import type { ChapterInput } from "@/lib/books/chapters";
 import { api, ErrorBox, GhostButton, PageHeader, Panel, PrimaryButton } from "@/components/training/shared";
+import { useFromToday } from "@/components/training/NextOnToday";
+import { withToday } from "@/lib/training/plan";
 
 // Send chapters in batches that stay well under Vercel's ~4.5 MB request limit.
 const BATCH_CHARS = 1_500_000;
 
 export function BookShelf() {
+  const fromToday = useFromToday();
   const [books, setBooks] = useState<BookMeta[] | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -127,7 +130,7 @@ export function BookShelf() {
             const pct = b.wordCount ? Math.round((done / b.wordCount) * 100) : 0;
             return (
               <div key={b.id} className="bg-card border border-border rounded-2xl p-4 flex items-center gap-4">
-                <Link href={`/books/${b.id}`} className="flex-1 min-w-0">
+                <Link href={fromToday ? withToday(`/books/${b.id}`) : `/books/${b.id}`} className="flex-1 min-w-0">
                   <p className="font-medium truncate">{b.title}</p>
                   <p className="text-xs text-muted-foreground truncate">
                     {b.author && `${b.author} · `}

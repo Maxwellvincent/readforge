@@ -185,9 +185,11 @@ export function VignetteTrainer() {
   // From the dashboard plan (/train/vignette?start=1): start the block straight away.
   useEffect(() => {
     if (autoStarted.current || profile === null) return;
-    if (new URLSearchParams(window.location.search).get("start") !== "1") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("start") !== "1") return;
     autoStarted.current = true;
-    window.history.replaceState(null, "", window.location.pathname);
+    params.delete("start");
+    window.history.replaceState(null, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
     void begin(0, start.stage, start.level);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile]);

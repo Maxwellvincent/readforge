@@ -26,7 +26,7 @@ import {
   BookA,
 } from "lucide-react";
 import { rankFor } from "@/lib/levels/skills";
-import type { TodayData } from "@/lib/training/today";
+import type { PlanInput } from "@/lib/training/plan";
 import { TodayPlan } from "./TodayPlan";
 import { format } from "date-fns";
 
@@ -39,9 +39,7 @@ interface Props {
   userName: string;
   /** Level Up areas; score is null until you've started that area. */
   areas: { id: string; label: string; score: number | null }[];
-  today: TodayData;
-  practicedAt: string[];
-  weakestSkill: string | null;
+  plan: PlanInput;
 }
 
 const GRAMMAR_MODULES = [
@@ -106,9 +104,7 @@ export function DashboardClient({
   grammarProgress,
   userName,
   areas,
-  today,
-  practicedAt,
-  weakestSkill,
+  plan,
 }: Props) {
   // No made-up numbers: blanks until there's real data.
   const currentWpm = profile?.currentWpm ?? null;
@@ -119,7 +115,6 @@ export function DashboardClient({
   const started = areas.filter((a) => a.score !== null) as { id: string; label: string; score: number }[];
   const overall = started.length ? Math.round(started.reduce((t, a) => t + a.score, 0) / started.length) : null;
   const reading = areas.find((a) => a.id === "reading")?.score ?? null;
-  const weakest = [...started].sort((a, b) => a.score - b.score)[0];
   const modulesCompleted = grammarProgress.filter((g) => g.completed).length;
 
   const wpmChartData = wpmHistory.map((w) => ({
@@ -150,7 +145,7 @@ export function DashboardClient({
         </p>
       </div>
 
-      <TodayPlan data={today} weakest={weakest ? { label: weakest.label, score: weakest.score } : null} practicedToday={practicedAt} weakestSkill={weakestSkill} />
+      <TodayPlan plan={plan} />
 
       {/* Stats row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">

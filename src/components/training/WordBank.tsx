@@ -7,6 +7,7 @@ import type { InboxEntry, WordEntry } from "@/lib/vocab/store";
 import {
   GENERAL_TOPICS,
   GRADE_LABELS,
+  isExtraRoot,
   MASTERED_STABILITY_DAYS,
   MEDICAL_TOPICS,
   quizKind,
@@ -16,13 +17,15 @@ import {
   type WordCategory,
 } from "@/lib/vocab/shared";
 import { cn } from "@/lib/utils";
-import { RootsDeck } from "./RootsDeck";
+import type { RootEntry } from "@/lib/vocab/roots";
+import { NextOnToday } from "./NextOnToday";
+import { RootQuiz, RootsDeck } from "./RootsDeck";
 import { WordPacks } from "./WordPacks";
 import { api, ErrorBox, GhostButton, PageHeader, Panel, PrimaryButton, ScorePill, TextArea } from "./shared";
 
 type Tab = "review" | "saved" | "add" | "words" | "roots" | "packs";
 
-function isDue(w: WordEntry, now: number) {
+function isDue(w: Pick<WordEntry, "mastered" | "dueAt">, now: number) {
   return !w.mastered && new Date(w.dueAt).getTime() <= now;
 }
 
@@ -39,18 +42,24 @@ export function WordBank() {
   const [inbox, setInbox] = useState<InboxEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [roots, setRoots] = useState<RootEntry[]>([]);
+  /** Graded since the last load, so "Due now" counts down as you review. */
+  const [graded, setGraded] = useState(0);
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch("/api/vocab");
+      // Due roots are reviewed in the same sitting as due words. If they can't load, words still work.
+      const [res, rootData] = await Promise.all([fetch("/api/vocab"), api<{ roots: RootEntry[] }>("/api/vocab/roots").catch(() => null)]);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
       setWords(data.words);
       setInbox(data.inbox ?? []);
+      if (rootData) setRoots(rootData.roots);
+      setGraded(0);
       setNow(Date.now());
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load your words");
-      setWords([]);
+      setWords((w) => w ?? []);
     }
   }, []);
 
@@ -64,6 +73,8 @@ export function WordBank() {
     setWords((ws) => (ws ?? []).map((w) => (w.id === id ? { ...w, myMeaning } : w)));
 
   const due = useMemo(() => (words ?? []).filter((w) => isDue(w, now)), [words, now]);
+  const dueRoots = useMemo(() => roots.filter((r) => isDue(r, now) && !isExtraRoot(r, now)), [roots, now]);
+  const dueLeft = due.length + dueRoots.length - graded;
   const mastered = (words ?? []).filter((w) => w.mastered).length;
   const learning = (words?.length ?? 0) - mastered;
 
@@ -76,7 +87,7 @@ export function WordBank() {
       />
 
       <div className="grid grid-cols-3 gap-3 mb-6">
-        <Stat label="Due now" value={due.length} />
+        <Stat label="Due now" value={dueLeft} />
         <Stat label="Learning" value={learning} />
         <Stat label="Mastered" value={mastered} icon={<Trophy className="w-4 h-4 text-amber-400" />} />
       </div>
@@ -84,7 +95,7 @@ export function WordBank() {
       <div className="flex gap-1 border border-border rounded-xl p-1 mb-6 text-sm w-fit">
         {(
           [
-            ["review", `Review${due.length ? ` (${due.length})` : ""}`],
+            ["review", `Review${dueLeft ? ` (${dueLeft})` : ""}`],
             ["saved", `Saved${inbox.length ? ` (${inbox.length})` : ""}`],
             ["add", "Add a word"],
             ["words", "My words"],
@@ -107,7 +118,7 @@ export function WordBank() {
       {words === null ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : tab === "review" ? (
-        <ReviewQueue due={due} onMeaning={setMeaning} onDone={load} onAdd={() => setTab("add")} />
+        <ReviewQueue due={due} roots={dueRoots} onMeaning={setMeaning} onGraded={() => setGraded((n) => n + 1)} onDone={load} onAdd={() => setTab("add")} />
       ) : tab === "saved" ? (
         <SavedForLater inbox={inbox} onChange={load} />
       ) : tab === "add" ? (
@@ -478,15 +489,20 @@ interface Check {
   intervals: Record<Grade, number>;
 }
 
+/** Due words, then due roots, as one sitting. */
 function ReviewQueue({
   due,
+  roots,
   onMeaning,
+  onGraded,
   onDone,
   onAdd,
 }: {
   due: WordEntry[];
+  roots: RootEntry[];
   onMeaning: (id: string, myMeaning: string) => void;
-  onDone: () => void;
+  onGraded: () => void;
+  onDone: () => Promise<void>;
   onAdd: () => void;
 }) {
   const [i, setI] = useState(0);
@@ -501,8 +517,27 @@ function ReviewQueue({
   const kind: QuizKind | null = w ? quizKind(w.reviews, w.clozes.length > 0) : null;
   const cloze = w && kind === "cloze" ? w.clozes[w.reviews % w.clozes.length] : null;
 
+  if (!w && roots.length) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-muted-foreground">{doneCount ? "Words done. Now your roots." : "Roots due today."}</p>
+        <RootQuiz
+          key={roots.map((r) => r.id).join()}
+          cards={roots}
+          onDone={onDone}
+          onGraded={(_, left) => {
+            setDoneCount((n) => n + 1);
+            onGraded();
+            if (!left) void onDone();
+          }}
+        />
+      </div>
+    );
+  }
+
   if (!w) {
     return (
+      <div className="space-y-4">
       <Panel className="text-center space-y-3">
         <Brain className="w-8 h-8 mx-auto text-violet-400" />
         <p className="font-medium">{doneCount ? `Done: ${doneCount} reviewed.` : "Nothing due right now."}</p>
@@ -511,9 +546,11 @@ function ReviewQueue({
           <GhostButton onClick={onAdd}>
             <Plus className="w-4 h-4" /> Add a word
           </GhostButton>
-          {doneCount > 0 && <GhostButton onClick={onDone}>Refresh</GhostButton>}
+          {doneCount > 0 && due.length > 0 && <GhostButton onClick={() => setI(0)}>Review {due.length} more</GhostButton>}
         </div>
       </Panel>
+      <NextOnToday />
+      </div>
     );
   }
 
@@ -558,6 +595,9 @@ function ReviewQueue({
     try {
       await api("/api/vocab/review", { action: "rate", id: w.id, grade });
       setDoneCount((n) => n + 1);
+      onGraded();
+      // Last word: reload first, so the counts are right and any due roots follow on.
+      if (i + 1 >= due.length) await onDone();
       setI((n) => n + 1);
       setAnswer("");
       setAddition("");

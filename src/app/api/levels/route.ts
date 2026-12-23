@@ -26,7 +26,7 @@ export async function GET() {
 }
 
 // { action: "questions", skill, real }      → next batch at your current difficulty; real: a due real-test passage goes first
-// { action: "answer", skill, correct, stem } → updated score
+// { action: "answer", skill, correct, stem, practice } → updated score; practice: answered in Level Up itself
 // { action: "test-answer", id, choice }     → real-test answer, marked here; state of the skill it scored
 // { action: "placement", area }             → 1 easier + 1 harder question per skill in the area
 // { action: "placed", results }             → starting scores from placement
@@ -50,7 +50,7 @@ export async function POST(request: Request) {
     }
     if (body.action === "answer") {
       if (!SKILL_BY_ID[skill]) return Response.json({ error: "Unknown skill" }, { status: 400 });
-      return Response.json(await recordAnswer(user.uid, skill, !!body.correct, String(body.stem ?? "")));
+      return Response.json(await recordAnswer(user.uid, skill, !!body.correct, String(body.stem ?? ""), body.practice === true));
     }
     if (body.action === "test-answer") {
       return Response.json({ state: await recordTestAnswer(user.uid, String(body.id), Number(body.choice)) });

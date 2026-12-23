@@ -3,7 +3,6 @@
 import { useState, useEffect, useEffectEvent, useRef } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft,
   Eye,
   EyeOff,
   Brain,
@@ -15,6 +14,7 @@ import type { Article, ArticleSection, KeyClauseAnalysis, CARSQuestion } from "@
 import { RSVPModal } from "./RSVPModal";
 import { SectionBody, SectionTabs } from "./ArticleSections";
 import { sectionText } from "@/lib/articleSections";
+import { BackLink } from "@/components/layout/BackLink";
 import { BookmarkButton } from "./BookmarkButton";
 import { ReviewCoach } from "./ReviewCoach";
 import { useReviewProgress, type SectionQuiz } from "./useReviewProgress";
@@ -370,13 +370,7 @@ export function ArticleReader({ article: opened }: Props) {
       {/* Top bar */}
       <div className="sticky top-0 z-40 bg-background/95 backdrop-blur-sm border-b border-border">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 min-h-14 py-2 flex flex-wrap items-center gap-2 sm:gap-4">
-          <Link
-            href="/library"
-            className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Library
-          </Link>
+          <BackLink fallback="/library" className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors" />
           <div className="flex-1" />
           <span className="text-xs text-muted-foreground">
             ~{readTime} min read

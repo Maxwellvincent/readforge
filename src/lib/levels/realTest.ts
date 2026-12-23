@@ -102,7 +102,7 @@ export async function recordTestAnswer(uid: string, itemId: string, choice: numb
     tx.set(ref, row);
     return true;
   });
-  return first ? recordAnswer(uid, item.skill, correct, item.question) : null;
+  return first ? recordAnswer(uid, item.skill, correct, item.question, true) : null;
 }
 
 export interface TestResult {
