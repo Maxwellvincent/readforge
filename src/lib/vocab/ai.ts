@@ -1,5 +1,5 @@
 import { askJSON } from "@/lib/training/ai";
-import { cleanCategory, GENERAL_TOPICS, MEDICAL_TOPICS, type WordCategory } from "./shared";
+import { cleanCategory, cleanExplainGrade, GENERAL_TOPICS, MEDICAL_TOPICS, type ExplainGrade, type WordCategory } from "./shared";
 
 const TOPIC_RULE = `"category": "medical" for clinical, anatomical, pharmacological or disease terms; otherwise "general".
 "topic": for medical words one of: ${MEDICAL_TOPICS.join(", ")}. For general words one of: ${GENERAL_TOPICS.join(", ")}.`;
@@ -72,26 +72,46 @@ export interface WordGrade {
   feedback: string;
 }
 
-export async function gradeWord(args: {
-  kind: "explain" | "use";
-  word: string;
-  definition: string;
-  myMeaning?: string;
-  answer: string;
-}): Promise<WordGrade> {
-  const task =
-    args.kind === "explain"
-      ? "The student explained what the word means from memory. Judge whether the meaning is right; wording and length don't matter."
-      : "The student wrote their own sentence using the word. Judge whether the word is used with the correct meaning and grammar.";
-  const prompt = `${task}
+/** Grade a sentence the student wrote with the word. */
+export async function gradeSentence(args: { word: string; definition: string; answer: string }): Promise<WordGrade> {
+  const prompt = `The student wrote their own sentence using the word. Judge whether the word is used with the correct meaning and grammar.
 
 WORD: ${args.word}
 DEFINITION: ${args.definition}
-${args.myMeaning ? `STUDENT'S SAVED MEANING: ${args.myMeaning}` : ""}
 ANSWER: """${args.answer.slice(0, 800)}"""
 
 Return { "score": 0-100, "feedback": "<one or two short sentences; if wrong, say what the word actually means>" }
 70+ means they know it.`;
   const g = await askJSON<WordGrade>(prompt, 300);
   return { score: Math.max(0, Math.min(100, Number(g.score) || 0)), feedback: g.feedback ?? "" };
+}
+
+/** Grade an explanation from memory: the meaning and the concept, separately. */
+export async function gradeExplanation(args: {
+  word: string;
+  definition: string;
+  myMeaning?: string;
+  answer: string;
+  addition?: string; // what they added after being asked for the missing meaning
+}): Promise<ExplainGrade> {
+  const prompt = `A medical student explained a word from memory. Score two separate things. Wording, spelling and length don't matter.
+
+WORD: ${args.word}
+DEFINITION: ${args.definition}
+${args.myMeaning ? `STUDENT'S SAVED NOTE (may be incomplete or wrong; the DEFINITION is the standard): ${args.myMeaning}` : ""}
+ANSWER: """${args.answer.slice(0, 800)}"""
+${args.addition ? `ADDED WHEN ASKED WHAT THE WORD ITSELF MEANS: """${args.addition.slice(0, 400)}"""
+Judge ANSWER and this addition together as one answer.` : ""}
+
+"meaning": does the answer say what the word IS? Give credit only for what is stated. A cause, mechanism or effect does not count as the meaning, even when it is correct: score below 40 if that is all they gave.
+"concept": how correct are the causes, mechanism, effects or clinical links they gave? Score what they said, not what they left out. Lower it for wrong facts. Use null if they gave none; a bare definition is a complete answer.
+70+ means they know it.
+
+Return {
+  "meaning": 0-100,
+  "meaningNote": "<one short sentence: what was right or missing about the meaning>",
+  "concept": 0-100 or null,
+  "conceptNote": "<one or two short sentences: what they connected correctly, and a correction for any wrong detail; empty if null>"
+}`;
+  return cleanExplainGrade(await askJSON<unknown>(prompt, 400));
 }

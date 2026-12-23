@@ -10,6 +10,7 @@ import {
   MASTERED_STABILITY_DAYS,
   MEDICAL_TOPICS,
   quizKind,
+  type ExplainGrade,
   type Grade,
   type QuizKind,
   type WordCategory,
@@ -355,8 +356,12 @@ export function AddWordForm({
 // ── Review ──
 
 interface Check {
-  score: number;
-  feedback: string;
+  score?: number;
+  feedback?: string;
+  explain?: ExplainGrade; // "Explain it" only: meaning and concept scored apart
+  firstMeaning?: number; // meaning score before the nudge
+  nudge?: string | null; // set while the missing meaning can still be filled in
+  why?: string;
   suggested: Grade;
   intervals: Record<Grade, number>;
 }
@@ -365,6 +370,7 @@ function ReviewQueue({ due, onDone, onAdd }: { due: WordEntry[]; onDone: () => v
   const [i, setI] = useState(0);
   const [answer, setAnswer] = useState("");
   const [check, setCheck] = useState<Check | null>(null);
+  const [addition, setAddition] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [doneCount, setDoneCount] = useState(0);
@@ -401,6 +407,29 @@ function ReviewQueue({ due, onDone, onAdd }: { due: WordEntry[]; onDone: () => v
     }
   }
 
+  // Fill in the missing meaning, then get the suggested rating.
+  async function fillIn() {
+    if (!check?.explain) return;
+    const first = check.explain;
+    setLoading(true);
+    setError(null);
+    try {
+      const next = await api<Check>("/api/vocab/review", {
+        action: "check",
+        id: w.id,
+        kind,
+        answer,
+        addition,
+        firstConcept: first.concept,
+      });
+      setCheck({ ...next, firstMeaning: first.meaning });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Grading failed");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function rate(grade: Grade) {
     setLoading(true);
     setError(null);
@@ -409,6 +438,7 @@ function ReviewQueue({ due, onDone, onAdd }: { due: WordEntry[]; onDone: () => v
       setDoneCount((n) => n + 1);
       setI((n) => n + 1);
       setAnswer("");
+      setAddition("");
       setCheck(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed");
@@ -466,12 +496,52 @@ function ReviewQueue({ due, onDone, onAdd }: { due: WordEntry[]; onDone: () => v
             I don&apos;t know
           </GhostButton>
         </div>
+      ) : check.nudge && check.explain ? (
+        <div className="space-y-4">
+          <ExplainScores grade={check.explain} />
+          <div className="border border-violet-500/30 bg-violet-500/5 rounded-xl p-4 space-y-3">
+            <p className="text-sm">{check.nudge}</p>
+            <TextArea
+              rows={2}
+              className="min-h-0"
+              value={addition}
+              onChange={(e) => setAddition(e.target.value)}
+              disabled={loading}
+              aria-label="The missing meaning"
+              placeholder="Just the missing piece. Your first answer still counts."
+            />
+            <div className="flex gap-2">
+              <PrimaryButton loading={loading} disabled={!addition.trim()} onClick={fillIn}>
+                Add it
+              </PrimaryButton>
+              <GhostButton
+                disabled={loading}
+                onClick={() => {
+                  setAddition("");
+                  setCheck({ ...check, nudge: null });
+                }}
+              >
+                Show the answer
+              </GhostButton>
+            </div>
+          </div>
+        </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex items-center gap-2">
-            <ScorePill score={check.score} />
-            <p className="text-sm">{check.feedback}</p>
-          </div>
+          {check.firstMeaning !== undefined && (
+            <p className="text-sm">
+              <span className="text-muted-foreground">You added: </span>
+              {addition}
+            </p>
+          )}
+          {check.explain ? (
+            <ExplainScores grade={check.explain} firstMeaning={check.firstMeaning} notes />
+          ) : (
+            <div className="flex items-center gap-2">
+              <ScorePill score={check.score ?? 0} />
+              <p className="text-sm">{check.feedback}</p>
+            </div>
+          )}
           <div className="bg-muted/30 rounded-xl p-4 space-y-2">
             <p className="font-semibold">
               {w.word} <span className="text-sm text-muted-foreground italic font-normal">{w.partOfSpeech}</span>
@@ -484,6 +554,7 @@ function ReviewQueue({ due, onDone, onAdd }: { due: WordEntry[]; onDone: () => v
             </p>
           </div>
           <div>
+            {check.why && <p className="text-sm mb-1">{check.why}</p>}
             <p className="text-xs text-muted-foreground mb-2">How well did you know it? (suggested: {GRADE_LABELS[check.suggested]})</p>
             <div className="grid grid-cols-4 gap-2">
               {([1, 2, 3, 4] as Grade[]).map((g) => (
@@ -507,6 +578,40 @@ function ReviewQueue({ due, onDone, onAdd }: { due: WordEntry[]; onDone: () => v
         </div>
       )}
     </Panel>
+  );
+}
+
+/** Meaning and concept side by side. Notes stay hidden during the nudge, since they can name the answer. */
+function ExplainScores({ grade, firstMeaning, notes = false }: { grade: ExplainGrade; firstMeaning?: number; notes?: boolean }) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <div className="rounded-xl border border-border p-3 space-y-1.5">
+        <p className="text-sm font-medium flex flex-wrap items-center gap-2">
+          Meaning
+          {firstMeaning !== undefined && (
+            <>
+              <ScorePill score={firstMeaning} />
+              <span className="text-xs font-normal text-muted-foreground">after the nudge</span>
+            </>
+          )}
+          <ScorePill score={grade.meaning} />
+        </p>
+        <p className={cn("text-sm", !notes && "text-muted-foreground")}>{(notes && grade.meaningNote) || "What the word is"}</p>
+      </div>
+      <div className="rounded-xl border border-border p-3 space-y-1.5">
+        <p className="text-sm font-medium flex flex-wrap items-center gap-2">
+          Concept
+          {grade.concept === null ? (
+            <span className="text-xs font-normal text-muted-foreground">not in your answer</span>
+          ) : (
+            <ScorePill score={grade.concept} />
+          )}
+        </p>
+        <p className={cn("text-sm", !notes && "text-muted-foreground")}>
+          {(notes && grade.conceptNote) || "Why it happens and what it leads to"}
+        </p>
+      </div>
+    </div>
   );
 }
 
