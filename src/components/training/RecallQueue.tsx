@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Brain, CheckCircle2, MinusCircle, XCircle } from "lucide-react";
-import type { RecallGrade } from "@/lib/training/ai";
+import { Brain } from "lucide-react";
+import type { RecapGrade } from "@/lib/training/ai";
+import { Dictate, joinSpoken } from "./Dictate";
+import { RecapResult } from "./RecapResult";
 import { RECALL_STAGE_LABEL, type RecallStage } from "@/lib/training/recallSchedule";
 import {
   api,
@@ -29,7 +31,7 @@ interface Item {
 }
 
 interface Result {
-  grade: RecallGrade;
+  grade: RecapGrade;
   sourceText: string;
   next: { stage: RecallStage; due_at: string } | null;
 }
@@ -39,6 +41,7 @@ export function RecallQueue() {
   const [active, setActive] = useState<Item | null>(null);
   const [answer, setAnswer] = useState("");
   const [result, setResult] = useState<Result | null>(null);
+  const [listening, setListening] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const clock = useStopwatch(!!active && !result);
@@ -128,10 +131,11 @@ export function RecallQueue() {
             <p className="font-semibold">{active.title}</p>
             <span className="font-mono text-sm text-muted-foreground">{fmt(clock.seconds)}</span>
           </div>
-          <p className="text-sm text-muted-foreground">{active.prompt}</p>
+          <p className="text-sm text-muted-foreground">{active.prompt} Go for the big ideas; small facts are optional and don&apos;t change your score.</p>
           <TextArea autoFocus rows={8} value={answer} onChange={(e) => setAnswer(e.target.value)} />
-          <PrimaryButton loading={loading} disabled={answer.trim().length < 5} onClick={submit}>
-            Check my recall
+          {!loading && <Dictate onText={(t) => setAnswer((a) => joinSpoken(a, t))} onListening={setListening} />}
+          <PrimaryButton loading={loading} disabled={listening || answer.trim().length < 5} onClick={submit}>
+            {listening ? "Stop the mic to check" : "Check my recall"}
           </PrimaryButton>
         </Panel>
       )}
@@ -143,22 +147,9 @@ export function RecallQueue() {
               <p className="font-semibold">{active.title}</p>
               <ScorePill score={result.grade.score} />
             </div>
-            <div className="space-y-1.5">
-              {result.grade.units.map((u) => (
-                <p key={u.id} className="flex items-start gap-2 text-sm">
-                  {u.status === "hit" ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
-                  ) : u.status === "partial" ? (
-                    <MinusCircle className="w-4 h-4 text-yellow-400 mt-0.5 shrink-0" />
-                  ) : (
-                    <XCircle className="w-4 h-4 text-muted-foreground mt-0.5 shrink-0" />
-                  )}
-                  <span>{u.note}</span>
-                </p>
-              ))}
-            </div>
             <ErrorTagList tags={result.grade.errorTags} />
             <p className="text-sm">{result.grade.feedback}</p>
+            <RecapResult grade={result.grade} />
             {result.next && (
               <p className="text-xs text-muted-foreground">
                 {RECALL_STAGE_LABEL[result.next.stage]} on {new Date(result.next.due_at).toLocaleDateString()}. No need to upload it again.

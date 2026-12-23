@@ -89,14 +89,6 @@ export async function previewIntervals(p: WordProgress, now = new Date()): Promi
   return out;
 }
 
-/** Suggested grade from a 0–100 quiz score; you can override it. */
-export function gradeFromScore(score: number): Grade {
-  if (score >= 90) return 4;
-  if (score >= 70) return 3;
-  if (score >= 50) return 2;
-  return 1;
-}
-
 /** Lenient match for fill-in-the-blank: allows inflections (e.g. "obfuscated" for "obfuscate"). */
 export function clozeMatches(word: string, answer: string): boolean {
   const w = word.trim().toLowerCase();
