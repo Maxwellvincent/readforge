@@ -1,18 +1,20 @@
 // How Vignette training fades its help. Pure rules, shared by the trainer and the save route.
 //
-// 1 Shown how   the app explains each key finding, you answer
-// 2 Together    you find the lines and say what they mean, with hints and a check before you answer
-// 3 On your own no hints, nothing revealed until you've answered
-// 4 Exam        question at the end, on the clock
+// You always answer first. The thought process comes afterwards, whether you were right or wrong.
 //
-// Stages 1 and 2 give help before the answer, so nothing from them counts toward Level Up or Power Level.
+// 1 Solve it          read and answer; hints if you ask
+// 2 Find the clues    also tap the lines that decided it; hints if you ask
+// 3 Explain the clues also say what they mean and sum up the case; no hints
+// 4 Exam              question at the end, on the clock
+//
+// Answers before any help count toward your scores. A hinted or skipped question never does.
 
 export type Stage = 1 | 2 | 3 | 4;
 
 export const STAGES: Record<Stage, { name: string; blurb: string }> = {
-  1: { name: "Shown how", blurb: "Read the question, then see each key finding explained: what it means and why it matters here." },
-  2: { name: "Together", blurb: "You find the lines and say what they mean. Hints are there, and you see the meanings before you answer." },
-  3: { name: "On your own", blurb: "Same steps, no hints. You see how you did after you answer." },
+  1: { name: "Solve it", blurb: "Read the question, then the case, and answer. Then see the thought process, clue by clue." },
+  2: { name: "Find the clues", blurb: "Tap the lines that decide it, then answer. Then compare your thinking with the thought process." },
+  3: { name: "Explain the clues", blurb: "Tap the lines, say what they tell you, sum up the case, then answer. No hints." },
   4: { name: "Exam", blurb: "Question at the end, like the real thing, with a 90-second target." },
 };
 
@@ -38,9 +40,8 @@ export interface FindingResult {
   finding: string;
   /** Did you tap its line? null when the stage doesn't ask you to. */
   spotted: boolean | null;
-  /** Could you say what it means? null when you weren't asked. */
+  /** Could you say what it means, or did you mark it as not known? null when neither. */
   meaning: "knew" | "partly" | "unknown" | null;
-  hint: boolean;
 }
 
 export interface VignetteResult {
@@ -64,6 +65,8 @@ export interface VignetteResult {
   findings: FindingResult[];
   /** Exam stage: which part you opened first. */
   openedFirst: "question" | "case" | null;
+  /** Hints you asked for before answering. Missing on rows from before you answered first. */
+  hints: number;
   /** "Haven't learned this yet": never scored. */
   skipped: boolean;
 }
@@ -75,15 +78,20 @@ function explainedEnough(r: VignetteResult) {
 }
 
 function strong(r: VignetteResult): boolean {
-  if (!r.correct) return false;
+  if (!r.correct || r.hints > 0) return false;
   if (r.stage === 1) return true;
   if (r.stage === 4) return r.seconds <= STEP1_SECONDS;
-  return (r.attention ?? 0) >= 60 && explainedEnough(r);
+  return (r.attention ?? 0) >= 60 && (r.stage === 2 || explainedEnough(r));
 }
 
+/** Answered on your own, with nothing explained first. */
+export const unaided = (r: { stage?: number; hints?: number; skipped?: boolean }) =>
+  // Stages 1 and 2 used to explain the case before you answered; those rows have no `hints`.
+  !r.skipped && !r.hints && (r.hints === 0 || !r.stage || r.stage >= 3);
+
 /**
- * Two strong answers in a row take away some help (or, in Exam, make the cases harder).
- * Two misses in your last three bring some back. Only answers since the last change count.
+ * Two strong answers in a row ask more of you (or, in Exam, make the cases harder).
+ * Two misses in your last three ask less. Only answers since the last change count.
  */
 export function nextStep(
   stage: Stage,
@@ -114,7 +122,7 @@ export function nextStep(
   return { stage, level, note: null };
 }
 
-/** Guided cases stay easy: at first the steps are the hard part, not the case. */
+/** Cases start easy and stay easy until you find the clues yourself. */
 export const caseLevel = (stage: Stage, level: number) => (stage <= 2 ? Math.min(level, 2) : level);
 
 /** Which training step took longest, in plain words. */
