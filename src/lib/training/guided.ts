@@ -4,17 +4,20 @@
 //
 // 1 Solve it          read and answer; hints if you ask
 // 2 Find the clues    also tap the lines that decided it; hints if you ask
-// 3 Explain the clues also say what they mean and sum up the case; no hints
+// 3 Keep pace         the same with no hints and the clock showing
 // 4 Exam              question at the end, on the clock
+//
+// Nothing is written before you answer: that only slows you down, and the exam has none of it. One line is asked
+// for afterwards, on one clue, when it teaches something (see asksForLine). It never touches the answer's score.
 //
 // Answers before any help count toward your scores. A hinted or skipped question never does.
 
 export type Stage = 1 | 2 | 3 | 4;
 
 export const STAGES: Record<Stage, { name: string; blurb: string }> = {
-  1: { name: "Solve it", blurb: "Read the question, then the case, and answer. Then see the thought process, clue by clue." },
-  2: { name: "Find the clues", blurb: "Tap the lines that decide it, then answer. Then compare your thinking with the thought process." },
-  3: { name: "Explain the clues", blurb: "Tap the lines, say what they tell you, sum up the case, then answer. No hints." },
+  1: { name: "Solve it", blurb: "Read the question, then the case, and answer." },
+  2: { name: "Find the clues", blurb: "Tap the lines that decide it, then answer." },
+  3: { name: "Keep pace", blurb: "Tap the lines and answer, with the clock showing and no hints. Being slow doesn't count against you yet." },
   4: { name: "Exam", blurb: "Question at the end, like the real thing, with a 90-second target." },
 };
 
@@ -24,23 +27,21 @@ export const STEP1_SECONDS = 90;
 export const clampStage = (n: unknown): Stage => Math.max(1, Math.min(4, Math.round(Number(n)) || 1)) as Stage;
 export const clampLevel = (n: unknown) => Math.max(1, Math.min(5, Math.round(Number(n)) || 1));
 
-/** Where the time went. Writing is kept apart because the real exam has none. */
+/** Where the time went, up to locking in an answer. */
 export interface StepTimes {
   question: number;
+  /** The case, and choosing. */
   case: number;
-  answer: number;
-  writing: number;
 }
-export const NO_TIME: StepTimes = { question: 0, case: 0, answer: 0, writing: 0 };
-/** Exam-comparable time: everything except writing. */
-export const paceSeconds = (t: StepTimes) => Math.round(t.question + t.case + t.answer);
+export const NO_TIME: StepTimes = { question: 0, case: 0 };
+export const paceSeconds = (t: StepTimes) => Math.round(t.question + t.case);
 
 /** What happened with one key finding. Not spotting it and not knowing it are different problems. */
 export interface FindingResult {
   finding: string;
   /** Did you tap its line? null when the stage doesn't ask you to. */
   spotted: boolean | null;
-  /** Could you say what it means, or did you mark it as not known? null when neither. */
+  /** Could you say what it means, or did you mark it as not known? null when you weren't asked. */
   meaning: "knew" | "partly" | "unknown" | null;
 }
 
@@ -50,7 +51,6 @@ export interface VignetteResult {
   stage: Stage;
   level: number;
   correct: boolean;
-  /** Pace time, without writing. */
   seconds: number;
   times: StepTimes;
   words: number;
@@ -58,8 +58,6 @@ export interface VignetteResult {
   percentRight: number;
   /** null = not measured at this stage. */
   attention: number | null;
-  compression: number | null;
-  task: number | null;
   confidence: number | null;
   tags: ("K" | "C" | "M" | "R")[];
   findings: FindingResult[];
@@ -69,19 +67,45 @@ export interface VignetteResult {
   hints: number;
   /** "Haven't learned this yet": never scored. */
   skipped: boolean;
+  /** The one line about a clue, asked for after answering. null when it wasn't asked for. */
+  written: Verdict | "skipped" | null;
 }
 
-/** Enough of the key findings explained in your own words. Half, since much of Step 1 may not be taught yet. */
-function explainedEnough(r: VignetteResult) {
-  if (!r.findings.length) return true;
-  return r.findings.filter((f) => f.meaning === "knew").length / r.findings.length >= 0.5;
+export type Verdict = "got it" | "partly" | "missed";
+/** Same cut-offs the grader is told to use. */
+export const verdictOf = (score: number): Verdict => (score >= 80 ? "got it" : score >= 40 ? "partly" : "missed");
+
+/**
+ * Ask for one line after a miss, after a right answer that was mostly a guess, and otherwise once per block (on its
+ * last case), so a lucky streak shows.
+ */
+export function asksForLine(r: { correct: boolean; confidence: number | null }, earlier: Pick<VignetteResult, "written">[], last: boolean): boolean {
+  if (!r.correct || (r.confidence ?? 5) <= 2) return true;
+  return last && earlier.every((x) => x.written === null);
 }
+
+/** Which finding to ask about: the one that argues against your pick (or backs the right one), else a line you missed, else the last. */
+export function clueToAsk(choiceClues: number[], choice: number, findings: Pick<FindingResult, "spotted">[]): number {
+  const named = choiceClues[choice] ?? -1;
+  if (named >= 0 && named < findings.length) return named;
+  const missed = findings.findIndex((f) => f.spotted === false);
+  return missed >= 0 ? missed : findings.length - 1;
+}
+
+/** When the thought process opens by itself after you answer. It's always one tap away. */
+export type Walkthrough = "miss" | "always" | "ask";
+export const WALKTHROUGH: { value: Walkthrough; label: string }[] = [
+  { value: "miss", label: "After a miss" },
+  { value: "always", label: "Every time" },
+  { value: "ask", label: "Only when I tap" },
+];
+export const readWalkthrough = (x: unknown): Walkthrough => WALKTHROUGH.find((w) => w.value === x)?.value ?? "miss";
 
 function strong(r: VignetteResult): boolean {
   if (!r.correct || r.hints > 0) return false;
   if (r.stage === 1) return true;
   if (r.stage === 4) return r.seconds <= STEP1_SECONDS;
-  return (r.attention ?? 0) >= 60 && (r.stage === 2 || explainedEnough(r));
+  return (r.attention ?? 0) >= 60;
 }
 
 /** Answered on your own, with nothing explained first. */
@@ -124,16 +148,6 @@ export function nextStep(
 
 /** Cases start easy and stay easy until you find the clues yourself. */
 export const caseLevel = (stage: Stage, level: number) => (stage <= 2 ? Math.min(level, 2) : level);
-
-/** Which training step took longest, in plain words. */
-export function longestStep(t: StepTimes): { label: string; seconds: number } {
-  const rows = [
-    { label: "reading the question", seconds: t.question },
-    { label: "in the case", seconds: t.case },
-    { label: "choosing an answer", seconds: t.answer },
-  ];
-  return rows.reduce((a, b) => (b.seconds > a.seconds ? b : a));
-}
 
 /** Score for tapped lines against the lines the answer needs (balances missing lines and tapping noise). */
 export function lineScore(picked: number[], truth: number[]): number {

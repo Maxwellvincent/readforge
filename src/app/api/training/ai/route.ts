@@ -1,7 +1,6 @@
 import {
   buildLadder,
   gradeAnswer,
-  gradeCompression,
   gradeMeanings,
   gradeRecall,
   gradeRecap,
@@ -30,8 +29,6 @@ export async function POST(request: Request) {
         return Response.json(await gradeAnswer(body));
       case "vignette":
         return Response.json(await generateVignette(body));
-      case "gradeCompression":
-        return Response.json(await gradeCompression(body));
       case "gradeMeanings":
         return Response.json(await gradeMeanings(body));
       default:
