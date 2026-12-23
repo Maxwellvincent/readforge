@@ -6,7 +6,7 @@ import type { TodayData } from "./today";
 export type PlanMinutes = 30 | 60;
 export type StepKey = "reviews" | "lecture" | "level" | "vignette" | "reading";
 
-export interface PlanInput extends Pick<LevelFocus, "weakest" | "weakestSkill" | "practicedAt"> {
+export interface PlanInput extends Pick<LevelFocus, "weakest" | "weakestSkill" | "practicedAt" | "reasoning"> {
   data: TodayData;
 }
 
@@ -33,7 +33,7 @@ function localDay(d: Date) {
 }
 
 /** `now` is null until the browser has loaded: "today" is decided in your time zone, not the server's. */
-export function planSteps({ data, weakest, weakestSkill, practicedAt }: PlanInput, minutes: PlanMinutes, now: Date | null): Step[] {
+export function planSteps({ data, weakest, weakestSkill, practicedAt, reasoning }: PlanInput, minutes: PlanMinutes, now: Date | null): Step[] {
   const did = (times: string[]) => !!now && times.some((t) => localDay(new Date(t)) === localDay(now));
   const { recall, words, roots } = data.due;
   const count = (n: number, one: string) => (n ? [`${n} ${one}${n === 1 ? "" : "s"}`] : []);
@@ -62,12 +62,9 @@ export function planSteps({ data, weakest, weakestSkill, practicedAt }: PlanInpu
   };
   const level: Step = {
     key: "level",
-    label: weakest ? `Level Up: ${weakest.label}` : "Level Up: take a placement",
-    why: weakest ? `Your lowest area (${weakest.score}/100). Practice here moves your rank the most.` : "Sets your starting level in each area.",
     minutes: 10,
-    // Straight into practice on your weakest skill, or into placement if you haven't placed yet.
-    href: weakestSkill ? `/train/levels?practice=${weakestSkill}` : "/train/levels",
     done: did(practicedAt),
+    ...levelTarget({ weakest, weakestSkill, reasoning }),
   };
   const vignette: Step = {
     key: "vignette",
@@ -86,4 +83,26 @@ export function planSteps({ data, weakest, weakestSkill, practicedAt }: PlanInpu
     done: did(data.activity.reading),
   };
   return minutes === 30 ? [reviews, lecture, evenDay ? level : vignette] : [reviews, lecture, level, vignette, reading];
+}
+
+/** What the Level Up slot opens: reasoning every other turn, otherwise your weakest area. */
+function levelTarget({ weakest, weakestSkill, reasoning }: Pick<PlanInput, "weakest" | "weakestSkill" | "reasoning">): Pick<Step, "label" | "why" | "href"> {
+  if (weakest && reasoning && "place" in reasoning)
+    return {
+      label: "Level Up: Reasoning placement",
+      why: "Two questions per skill set your starting level in claims, assumptions and what follows.",
+      href: "/train/levels?place=reasoning",
+    };
+  if (weakest && reasoning && "skill" in reasoning)
+    return {
+      label: `Level Up: ${reasoning.label}`,
+      why: `Your lowest reasoning skill (${reasoning.score}/100). Reasoning takes every other turn here.`,
+      href: `/train/levels?practice=${reasoning.skill}`,
+    };
+  return {
+    label: weakest ? `Level Up: ${weakest.label}` : "Level Up: take a placement",
+    why: weakest ? `Your lowest area (${weakest.score}/100). Practice here moves your rank the most.` : "Sets your starting level in each area.",
+    // Straight into practice on your weakest skill, or into placement if you haven't placed yet.
+    href: weakestSkill ? `/train/levels?practice=${weakestSkill}` : "/train/levels",
+  };
 }

@@ -1,0 +1,342 @@
+[
+  {
+    "id": "arc-18303085-64",
+    "set": 1,
+    "topic": "Should Felons Ever Be Allowed to Vote?",
+    "reason": "Felons should not lose their rights, for even a day.",
+    "claim": "Felons should be allowed to vote",
+    "choices": [
+      "voting is not a right",
+      "voting is a right"
+    ],
+    "answer": 1,
+    "degreeRight": 11,
+    "degreeAsked": 12,
+    "allRight": 16,
+    "allAsked": 18,
+    "explanation": "The reason says felons shouldn’t lose their rights. That only supports voting if voting is one of those rights."
+  },
+  {
+    "id": "arc-18246465-231",
+    "set": 1,
+    "topic": "Have Comment Sections Failed?",
+    "reason": "They expose important points often left out by the author.",
+    "claim": "Comment sections have not failed",
+    "choices": [
+      "authors don't write sloppily",
+      "authors sometimes write sloppily"
+    ],
+    "answer": 1,
+    "degreeRight": 6,
+    "degreeAsked": 9,
+    "allRight": 15,
+    "allAsked": 19,
+    "explanation": "Comments expose points authors leave out. That matters only if authors do leave gaps, which careless writing would explain."
+  },
+  {
+    "id": "arc-17848547-16",
+    "set": 1,
+    "topic": "Is Artificial Intelligence Now the Real Deal?",
+    "reason": "Artificial Intelligence can play a game and not otherwise interact.",
+    "claim": "Machines are not gaining the upper hand on humans",
+    "choices": [
+      "playing a game is similar to reign over humankind",
+      "playing a game is different from reign over humankind"
+    ],
+    "answer": 1,
+    "degreeRight": 6,
+    "degreeAsked": 10,
+    "allRight": 13,
+    "allAsked": 18,
+    "explanation": "Playing a game is offered as proof that machines aren’t winning. It only works if winning a game is a different thing from ruling over people."
+  },
+  {
+    "id": "arc-18319561-304",
+    "set": 1,
+    "topic": "Should Felons Ever Be Allowed to Vote?",
+    "reason": "Education and employment would become more important for felons if they could vote.",
+    "claim": "Felons should be allowed to vote",
+    "choices": [
+      "education and employment doesn't make society better",
+      "education and employment make society better"
+    ],
+    "answer": 1,
+    "degreeRight": 8,
+    "degreeAsked": 11,
+    "allRight": 11,
+    "allAsked": 18,
+    "explanation": "The benefit named is better education and employment for felons. It supports the vote only if those are good for society."
+  },
+  {
+    "id": "arc-18362833-247",
+    "set": 1,
+    "topic": "Is Google a Harmful Monopoly?",
+    "reason": "People can choose not to use Google.",
+    "claim": "Google is not a harmful monopoly",
+    "choices": [
+      "all other search engines re-direct to google",
+      "other search engines do not re-direct to google"
+    ],
+    "answer": 1,
+    "degreeRight": 9,
+    "degreeAsked": 10,
+    "allRight": 15,
+    "allAsked": 18,
+    "explanation": "People can choose not to use Google only if the other search engines are real alternatives."
+  },
+  {
+    "id": "arc-18653311-387",
+    "set": 2,
+    "topic": "Should Overcrowded National Parks Have Restricted Access?",
+    "reason": "People who care about spending time in these places should be willing to make early reservations for the crowded ones.",
+    "claim": "Overcrowded national parks should have restricted access",
+    "choices": [
+      "restrictions might ultimately cut down on wait times",
+      "restrictions might ultimately cut down on visits and income"
+    ],
+    "answer": 0,
+    "degreeRight": 15,
+    "degreeAsked": 15,
+    "allRight": 19,
+    "allAsked": 20,
+    "explanation": "The reason asks people to book early. That backs restricted access if the restrictions bring visitors something, such as shorter waits."
+  },
+  {
+    "id": "arc-20654771-153",
+    "set": 2,
+    "topic": "Does Medicare Need to Be Reformed?",
+    "reason": "Reforming medicare would cause senior citizens to have to make decision, which they find increasingly difficult to do as they age.",
+    "claim": "Medicare doesn't need to be reformed",
+    "choices": [
+      "senior citizens are still required to make difficult decisions every day",
+      "senior citizens shouldn't be required to make difficult decisions"
+    ],
+    "answer": 1,
+    "degreeRight": 6,
+    "degreeAsked": 8,
+    "allRight": 13,
+    "allAsked": 18,
+    "explanation": "The reason is that reform would force hard decisions on seniors. That counts against reform only if they shouldn’t have to make them."
+  },
+  {
+    "id": "arc-18541016-156",
+    "set": 2,
+    "topic": "Should Brazil Postpone the Olympics?",
+    "reason": "Attending the Olympics will risk the health of participants and fans as well as their families and entire countries.",
+    "claim": "Brazil should postpone Olympics",
+    "choices": [
+      "the health of people is not that important as a global sport event",
+      "the health of people is more important than a global sport event"
+    ],
+    "answer": 1,
+    "degreeRight": 4,
+    "degreeAsked": 4,
+    "allRight": 16,
+    "allAsked": 18,
+    "explanation": "The Olympics put health at risk. To postpone them for that, health has to outweigh the event."
+  },
+  {
+    "id": "arc-18319810-287",
+    "set": 2,
+    "topic": "Should Felons Ever Be Allowed to Vote?",
+    "reason": "A person who stole a car at 17 should not be barred from being a full citizen for life.",
+    "claim": "Felons should be allowed to vote",
+    "choices": [
+      "grand theft auto is a felony",
+      "grand theft auto is not a felony"
+    ],
+    "answer": 0,
+    "degreeRight": 5,
+    "degreeAsked": 12,
+    "allRight": 8,
+    "allAsked": 18,
+    "explanation": "The example is about stealing a car. It says something about felons only if stealing a car is a felony, which is easy to skip because it feels too obvious to be the gap."
+  },
+  {
+    "id": "arc-18242280-79",
+    "set": 2,
+    "topic": "Have Comment Sections Failed?",
+    "reason": "People learn a lot from comment sections.",
+    "claim": "Comment sections have not failed",
+    "choices": [
+      "too much learning hurts",
+      "learning never hurts"
+    ],
+    "answer": 1,
+    "degreeRight": 9,
+    "degreeAsked": 10,
+    "allRight": 17,
+    "allAsked": 18,
+    "explanation": "People learn from comments. That makes comments a success if learning is a good thing."
+  },
+  {
+    "id": "arc-18554051-312",
+    "set": 3,
+    "topic": "Should Brazil Postpone the Olympics?",
+    "reason": "Political issues have been going on throughout time and are not, and do not only happen in Brazil.",
+    "claim": "Brazil should not postpone Olympics",
+    "choices": [
+      "political issues are no threat to Olympic games",
+      "political issues are a threat to Olympic games"
+    ],
+    "answer": 0,
+    "degreeRight": 5,
+    "degreeAsked": 8,
+    "allRight": 13,
+    "allAsked": 18,
+    "explanation": "Politics always goes on, everywhere. That is a reason not to postpone only if politics doesn’t endanger the Games."
+  },
+  {
+    "id": "arc-18244743-0",
+    "set": 3,
+    "topic": "Have Comment Sections Failed?",
+    "reason": "I recently stopped contributing to the comment section of my local newspaper.",
+    "claim": "Comment sections have failed",
+    "choices": [
+      "other people stoped commenting too",
+      "other people still comment"
+    ],
+    "answer": 0,
+    "degreeRight": 10,
+    "degreeAsked": 11,
+    "allRight": 17,
+    "allAsked": 19,
+    "explanation": "One person stopped commenting. That shows the sections failed only if others stopped too: one case has to stand for many."
+  },
+  {
+    "id": "arc-17282934-110",
+    "set": 3,
+    "topic": "Should College Be Free?",
+    "reason": "Free college will result in reduced funding for students that have needs that are not tuition based.",
+    "claim": "College should not be free",
+    "choices": [
+      "covering needs of students that are not tution based is a minor issue",
+      "covering needs of students that are not tution based is a major issue"
+    ],
+    "answer": 1,
+    "degreeRight": 8,
+    "degreeAsked": 9,
+    "allRight": 15,
+    "allAsked": 19,
+    "explanation": "Free college would cut money for other needs. That is a reason against it only if those needs are a major issue."
+  },
+  {
+    "id": "arc-18248110-159",
+    "set": 3,
+    "topic": "Have Comment Sections Failed?",
+    "reason": "It is often educational to read commentors' opinions.",
+    "claim": "Comment sections have not failed",
+    "choices": [
+      "many people feel that way",
+      "only a few people feel that way"
+    ],
+    "answer": 0,
+    "degreeRight": 8,
+    "degreeAsked": 8,
+    "allRight": 16,
+    "allAsked": 18,
+    "explanation": "One reader finds comments educational. That shows success only if many readers feel the same."
+  },
+  {
+    "id": "arc-18432065-0",
+    "set": 3,
+    "topic": "Should Opioid Training for Doctors Be Mandatory?",
+    "reason": "There are many treatments that doctors need to learn to help people in pain.",
+    "claim": "Opioid training should be mandatory",
+    "choices": [
+      "opioids are not the only effective method of pain management",
+      "opioids are the most effective method of pain management"
+    ],
+    "answer": 1,
+    "degreeRight": 4,
+    "degreeAsked": 10,
+    "allRight": 11,
+    "allAsked": 18,
+    "explanation": "The reason mentions many pain treatments, but the claim is about opioid training. The link has to make opioids matter most. The argument needs this; that doesn’t make it true."
+  },
+  {
+    "id": "arc-18633331-87",
+    "set": 4,
+    "topic": "Does the Airline Industry Need to Be Regulated Again?",
+    "reason": "Air travel, like other travel, should be copiously regulated.",
+    "claim": "Government should regulate airline industry again",
+    "choices": [
+      "only the free market has the power to regulate effectively",
+      "only the government has the power to regulate effectively"
+    ],
+    "answer": 1,
+    "degreeRight": 7,
+    "degreeAsked": 9,
+    "allRight": 16,
+    "allAsked": 19,
+    "explanation": "Air travel should be heavily regulated. To get to the government doing it, no one else can be able to do it well."
+  },
+  {
+    "id": "arc-18540371-217",
+    "set": 4,
+    "topic": "Should Brazil Postpone the Olympics?",
+    "reason": "The risk of Zika outbreak is not worth holding the Olympics.",
+    "claim": "Brazil should postpone Olympics",
+    "choices": [
+      "there is a great risk of a Zika outbreak in Brazil",
+      "there is no risk of a Zika outbreak in Brazil"
+    ],
+    "answer": 0,
+    "degreeRight": 10,
+    "degreeAsked": 11,
+    "allRight": 18,
+    "allAsked": 19,
+    "explanation": "The risk isn’t worth it. That supports postponing only if there is a real risk."
+  },
+  {
+    "id": "arc-18247680-474",
+    "set": 4,
+    "topic": "Have Comment Sections Failed?",
+    "reason": "Comments sections become illegitimized by inappropriate commenters.",
+    "claim": "Comment sections have failed",
+    "choices": [
+      "other commenters usually fix it",
+      "other commenters usually jump on the bandwagon"
+    ],
+    "answer": 1,
+    "degreeRight": 5,
+    "degreeAsked": 9,
+    "allRight": 10,
+    "allAsked": 18,
+    "explanation": "Inappropriate commenters drag a section down. That sinks the whole section only if others join in rather than fix it."
+  },
+  {
+    "id": "arc-18007465-155",
+    "set": 4,
+    "topic": "Should Mother Teresa Be Canonized?",
+    "reason": "Her charities didn't raise people out of poverty, they remained impoverished.",
+    "claim": "Mother Teresa should not be canonized",
+    "choices": [
+      "raising people from poverty is a requirement for canonization",
+      "raising people from poverty is not a requirement for canonization"
+    ],
+    "answer": 0,
+    "degreeRight": 4,
+    "degreeAsked": 4,
+    "allRight": 15,
+    "allAsked": 18,
+    "explanation": "Her charities left people poor. That counts against canonizing her only if lifting people out of poverty is required."
+  },
+  {
+    "id": "arc-18250168-445",
+    "set": 4,
+    "topic": "Have Comment Sections Failed?",
+    "reason": "We are able to take into consideration all views and come to a compromise.",
+    "claim": "Comment sections have not failed",
+    "choices": [
+      "compromises are good solutions which solve underlying problems",
+      "compromises are poor solutions which don't solve underlying problems"
+    ],
+    "answer": 0,
+    "degreeRight": 9,
+    "degreeAsked": 11,
+    "allRight": 16,
+    "allAsked": 19,
+    "explanation": "Comments help people reach a compromise. That is a success only if compromises are good solutions."
+  }
+]

@@ -5,11 +5,16 @@ import { Award, CheckCircle2, ChevronRight, Compass, Flame, GraduationCap, Trend
 import type { LevelQuestion } from "@/lib/levels/ai";
 import type { HistoryDay, SkillState } from "@/lib/levels/store";
 import type { TestSummary } from "@/lib/levels/realTest";
+import type { LinkSummary } from "@/lib/levels/hiddenLink";
+import type { ReasoningLog } from "@/lib/levels/reasoningLog";
+import { targetSeconds, type TimedAnswer } from "@/lib/levels/pace";
+import { wordCount } from "@/lib/training/skills";
 import type { ToLearn } from "@/lib/levels/toLearn";
 import {
   AREAS,
   CHALLENGE_ZONE,
   difficultyFor,
+  isReasoning,
   LEVEL_SKILLS,
   MASTERED,
   nextScore,
@@ -26,7 +31,8 @@ import { SKILL_MODULES } from "@/lib/levels/cambridge";
 import { GrowthProjection } from "./GrowthProjection";
 import { useAnswerPick } from "@/components/quiz/useAnswerPick";
 import { NextOnToday, useFromToday } from "./NextOnToday";
-import { api, ErrorBox, GhostButton, PageHeader, Panel, PrimaryButton } from "./shared";
+import { ArgumentParts, ReasoningPanel } from "./Reasoning";
+import { api, ErrorBox, fmt, GhostButton, PageHeader, Panel, PrimaryButton } from "./shared";
 
 type History = HistoryDay[];
 type View = { kind: "home" } | { kind: "practice"; skill: LevelSkillId; direct?: boolean } | { kind: "placement"; area: AreaId };
@@ -39,6 +45,8 @@ export function LevelUp() {
   const [history, setHistory] = useState<History>([]);
   const [toLearn, setToLearn] = useState<ToLearn[]>([]);
   const [realTest, setRealTest] = useState<TestSummary | null>(null);
+  const [linkCheck, setLinkCheck] = useState<LinkSummary | null>(null);
+  const [reasoning, setReasoning] = useState<ReasoningLog | null>(null);
   const [view, setView] = useState<View>({ kind: "home" });
   const [error, setError] = useState<string | null>(null);
 
@@ -51,6 +59,8 @@ export function LevelUp() {
       setHistory(d.history);
       setToLearn(d.toLearn ?? []);
       setRealTest(d.realTest ?? null);
+      setLinkCheck(d.linkCheck ?? null);
+      setReasoning(d.reasoning ?? null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't load your levels");
     }
@@ -90,6 +100,7 @@ export function LevelUp() {
       <Practice
         skill={view.skill}
         start={states?.[view.skill]}
+        timed={reasoning?.recent[view.skill]}
         exitLabel={toList ? "Back to today's list" : "Level Up"}
         onExit={toList ? () => router.push("/dashboard") : home}
       />
@@ -164,14 +175,14 @@ export function LevelUp() {
         </Panel>
       </div>
 
-      {states && <GrowthProjection history={history} states={states} realTest={realTest} onPractice={(skill) => setView({ kind: "practice", skill })} />}
+      {states && <GrowthProjection history={history} states={states} realTest={realTest} linkCheck={linkCheck} onPractice={(skill) => setView({ kind: "practice", skill })} />}
 
       {states && scored.length > 0 && <WeeklyReport history={scored} states={states} onPractice={(skill) => setView({ kind: "practice", skill })} />}
 
       {!states ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : (
-        <AreaTabs states={states} onPractice={(skill) => setView({ kind: "practice", skill })} onPlace={(area) => setView({ kind: "placement", area })} />
+        <AreaTabs states={states} reasoning={reasoning} onPractice={(skill) => setView({ kind: "practice", skill })} onPlace={(area) => setView({ kind: "placement", area })} />
       )}
 
       <ToLearnList
@@ -286,10 +297,12 @@ function ReportColumn({ title, empty, children }: { title: string; empty: string
 /** One tab per area, each with its own rank, so the page never becomes a long scroll. */
 function AreaTabs({
   states,
+  reasoning,
   onPractice,
   onPlace,
 }: {
   states: Record<string, SkillState>;
+  reasoning: ReasoningLog | null;
   onPractice: (skill: LevelSkillId) => void;
   onPlace: (area: AreaId) => void;
 }) {
@@ -298,7 +311,9 @@ function AreaTabs({
     const skills = LEVEL_SKILLS.filter((s) => s.area === id);
     const started = skills.map((s) => states[s.id]).filter((st) => st && (st.placed || st.answered > 0));
     const avg = started.length ? Math.round(started.reduce((a, st) => a + st.score, 0) / started.length) : null;
-    return { skills, avg, placed: skills.some((s) => states[s.id]?.placed) };
+    // Skills added after you placed bring the test back, for just those.
+    const fresh = skills.filter((s) => !states[s.id]?.placed && !states[s.id]?.answered).length;
+    return { skills, avg, placed: skills.some((s) => states[s.id]?.placed) && fresh < 2 };
   };
   const area = AREAS.find((a) => a.id === areaId)!;
   const { skills, avg, placed } = summary(areaId);
@@ -336,6 +351,8 @@ function AreaTabs({
           </GhostButton>
         )}
       </div>
+
+      {areaId === "reasoning" && <ReasoningPanel log={reasoning} />}
 
       <div className="grid sm:grid-cols-2 gap-3">
         {skills.map((s) => {
@@ -565,10 +582,11 @@ function PassageCredit({ q }: { q: LevelQuestion }) {
         <>
           {" · "}
           <a href={s.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">
-            {s.kind === "test" ? "About the test questions" : s.kind === "paper" ? "Read the paper" : s.kind === "book" ? "Read the book free" : "Read the full article"}
+            {s.kind === "test" ? "About the questions" : s.kind === "paper" ? "Read the paper" : s.kind === "book" ? "Read the book free" : "Read the full article"}
           </a>
         </>
       )}
+      {s.note && <span className="block mt-1">{s.note}</span>}
     </p>
   );
 }
@@ -630,10 +648,11 @@ function QuestionCard({
         <div className="text-sm text-muted-foreground space-y-1">
           {q.test && (
             <p className="font-medium text-foreground">
-              {q.test.national}% of 12th graders nationwide got this right. It counts toward {SKILL_BY_ID[q.test.skill].label}.
+              {q.test.result} {q.test.skill ? `It counts toward ${SKILL_BY_ID[q.test.skill].label}.` : "It doesn't change your score."}
             </p>
           )}
           <p>{q.explanation}</p>
+          {q.map && <ArgumentParts map={q.map} />}
         </div>
       )}
     </div>
@@ -645,7 +664,20 @@ function QuestionCard({
 /** Practice never ends by itself, so after this many answers it offers the next task on today's list. */
 const ENOUGH_FOR_TODAY = 5;
 
-function Practice({ skill, start, exitLabel, onExit }: { skill: LevelSkillId; start?: SkillState; exitLabel: string; onExit: () => void }) {
+function Practice({
+  skill,
+  start,
+  timed,
+  exitLabel,
+  onExit,
+}: {
+  skill: LevelSkillId;
+  start?: SkillState;
+  /** Recent answers with their times, for reasoning skills. */
+  timed?: TimedAnswer[];
+  exitLabel: string;
+  onExit: () => void;
+}) {
   const def = SKILL_BY_ID[skill];
   const [score, setScore] = useState(start?.score ?? 0);
   const [delta, setDelta] = useState<number | null>(null);
@@ -686,11 +718,23 @@ function Practice({ skill, start, exitLabel, onExit }: { skill: LevelSkillId; st
 
   const q = queue[0];
 
+  // Reasoning is timed quietly; a time to aim for shows only once accuracy holds.
+  const reasons = isReasoning(skill);
+  const [recent, setRecent] = useState<TimedAnswer[]>(timed ?? []);
+  const [took, setTook] = useState<number | null>(null);
+  const shownAt = useRef<number | null>(null);
+  useEffect(() => {
+    shownAt.current = q ? Date.now() : null;
+  }, [q]);
+  const words = q ? wordCount([q.passage ?? "", q.question, ...q.choices].join(" ")) : 0;
+  const aim = reasons && q && !q.test ? targetSeconds(recent, q.difficulty, words) : null;
+
   // An answer is saved when you move on, so "Haven't learned this yet" can still take it back.
   function pick(i: number) {
     if (!q) return;
     setPicked(i);
-    // Real test questions may score a different skill than the one on screen.
+    setTook(shownAt.current ? Math.round((Date.now() - shownAt.current) / 1000) : null);
+    // Real test questions may score a different skill than the one on screen, or none.
     setDelta(q.test && q.test.skill !== skill ? null : nextScore(score, i === q.answer) - score);
   }
 
@@ -705,7 +749,16 @@ function Practice({ skill, start, exitLabel, onExit }: { skill: LevelSkillId; st
         if (state?.skill === skill) setScore(state.score);
         return;
       }
-      const st = await api<SkillState>("/api/levels", { action: "answer", skill, correct, stem: q.question, practice: true });
+      const timing = { words, seconds: took, difficulty: q.difficulty };
+      if (reasons) setRecent((r) => [...r, { ok: correct, ...timing }]);
+      const st = await api<SkillState>("/api/levels", {
+        action: "answer",
+        skill,
+        correct,
+        stem: q.question,
+        practice: true,
+        ...(reasons ? { ...timing, field: q.field } : {}),
+      });
       setScore(st.score);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't save your answer");
@@ -715,6 +768,7 @@ function Practice({ skill, start, exitLabel, onExit }: { skill: LevelSkillId; st
   function advance() {
     setPicked(null);
     setDelta(null);
+    setTook(null);
     setQueue((qs) => qs.slice(1));
     // Questions are made at your current level, so fetch the next batch near the end.
     if (queue.length <= 2) refill();
@@ -812,9 +866,10 @@ function Practice({ skill, start, exitLabel, onExit }: { skill: LevelSkillId; st
             {q.test && (
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-sm">
                 <p>
-                  <span className="font-medium">Real test passage</span>{" "}
+                  <span className="font-medium">{q.test.kind}</span>{" "}
                   <span className="text-muted-foreground">
-                    · question {q.test.number} of {q.test.of} · scroll inside the box to read it all
+                    · question {q.test.number} of {q.test.of}
+                    {q.test.scored && " · scroll inside the box to read it all"}
                   </span>
                 </p>
                 {picked === null && (
@@ -824,7 +879,19 @@ function Practice({ skill, start, exitLabel, onExit }: { skill: LevelSkillId; st
                 )}
               </div>
             )}
+            {aim !== null && picked === null && (
+              <p className="mb-3 text-sm text-muted-foreground">
+                Your accuracy is holding, so now for speed: aim for about <span className="font-medium text-foreground">{fmt(aim)}</span>. Going over costs
+                nothing.
+              </p>
+            )}
             <QuestionCard q={q} picked={picked} onPick={pick} />
+            {aim !== null && picked !== null && took !== null && (
+              <p className="mt-3 text-sm text-muted-foreground">
+                {fmt(took)}, aiming for {fmt(aim)}.{" "}
+                {picked !== q.answer ? "Getting it right comes first, so take the time you need." : took <= aim ? "Right and on pace." : "Right, a little over."}
+              </p>
+            )}
             <div className="mt-4 flex flex-wrap items-center gap-3">
               {picked !== null && (
                 <PrimaryButton onClick={next} disabled={queue.length <= 1 && loading}>

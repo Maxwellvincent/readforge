@@ -20,6 +20,8 @@ import {
 } from "@/lib/levels/projection";
 import { cn } from "@/lib/utils";
 import type { TestSummary } from "@/lib/levels/realTest";
+import type { LinkSummary } from "@/lib/levels/hiddenLink";
+import { GraduateCheck } from "./GraduateCheck";
 import { RealTestCheck } from "./RealTestCheck";
 import { Panel } from "./shared";
 
@@ -34,11 +36,13 @@ export function GrowthProjection({
   history,
   states,
   realTest,
+  linkCheck,
   onPractice,
 }: {
   history: HistoryDay[];
   states: Record<string, SkillState>;
   realTest: TestSummary | null;
+  linkCheck: LinkSummary | null;
   onPractice: (skill: LevelSkillId) => void;
 }) {
   const [today] = useState(() => new Date());
@@ -80,6 +84,7 @@ export function GrowthProjection({
             appears here. Placement tests set your starting line, so they don&apos;t count as growth.
           </p>
           {scored.length > 1 && <GrowthChart history={scored} overall={null} today={today} />}
+          {linkCheck && <GraduateCheck check={linkCheck} />}
           {realTest && <RealTestCheck test={realTest} />}
         </>
       ) : (
@@ -134,6 +139,7 @@ export function GrowthProjection({
 
           <GrowthChart history={scored} overall={overall} today={today} />
 
+          {linkCheck && <GraduateCheck check={linkCheck} />}
           {realTest && <RealTestCheck test={realTest} />}
 
           <SkillTable rows={skills} tab={tab} onTab={setTab} when={when} onPractice={onPractice} />

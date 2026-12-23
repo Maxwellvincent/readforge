@@ -24,7 +24,7 @@ export default async function DashboardPage() {
     todayData(user.uid),
   ]);
 
-  const { areas, weakest, weakestSkill, practicedAt } = levelFocus(states);
+  const { areas, weakest, weakestSkill, practicedAt, reasoning } = levelFocus(states);
 
   return (
     <DashboardClient
@@ -32,7 +32,7 @@ export default async function DashboardPage() {
       wpmHistory={wpmHistory}
       grammarProgress={grammarProgress}
       areas={areas}
-      plan={{ data: today, weakest, weakestSkill, practicedAt }}
+      plan={{ data: today, weakest, weakestSkill, practicedAt, reasoning }}
       userName={profile?.fullName ?? user.name ?? user.email ?? ""}
     />
   );
