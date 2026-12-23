@@ -3,13 +3,11 @@
 import {
   addDoc,
   collection,
-  deleteDoc,
   doc,
   getDocs,
   orderBy,
   query,
   serverTimestamp,
-  setDoc,
   Timestamp,
   updateDoc,
 } from "firebase/firestore";
@@ -67,21 +65,6 @@ export async function addWpmTest(
     mode: test.mode,
     testedAt: serverTimestamp(),
   });
-}
-
-export async function saveBookmark(
-  uid: string,
-  articleId: string,
-  articleData: Record<string, unknown>
-): Promise<void> {
-  await setDoc(doc(collection(userDoc(uid), "bookmarks"), articleId), {
-    articleData,
-    savedAt: serverTimestamp(),
-  });
-}
-
-export async function removeBookmark(uid: string, articleId: string): Promise<void> {
-  await deleteDoc(doc(collection(userDoc(uid), "bookmarks"), articleId));
 }
 
 export async function addReadingSession(

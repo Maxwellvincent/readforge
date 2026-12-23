@@ -15,10 +15,9 @@ import { StatPearlsTab } from "./StatPearlsTab";
 import {
   addReadingSession,
   fetchDocuments,
-  removeBookmark,
-  saveBookmark,
   updateProfile,
 } from "@/lib/db/client";
+import { setBookmark } from "./BookmarkButton";
 import type { Bookmark as SavedBookmark } from "@/lib/db/types";
 
 interface Props {
@@ -125,6 +124,7 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, readwi
   const [source, setSource] = useState("all");
   const [interests, setInterests] = useState<string[]>(initialInterests);
   const [showInterestPicker, setShowInterestPicker] = useState(false);
+  const [bookmarkError, setBookmarkError] = useState("");
   const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(
     new Set(savedBookmarks.map((b) => b.articleId))
   );
@@ -377,12 +377,17 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, readwi
   async function toggleBookmark(article: Article) {
     if (!userId) return;
     const isBookmarked = bookmarkedIds.has(article.id);
+    setBookmarkError("");
+    try {
+      await setBookmark(article, !isBookmarked);
+    } catch (err) {
+      setBookmarkError(err instanceof Error ? err.message : "Couldn't save that. Try again.");
+      return;
+    }
     if (isBookmarked) {
-      await removeBookmark(userId, article.id);
       setBookmarkedIds((prev) => { const n = new Set(prev); n.delete(article.id); return n; });
       setBookmarkData((prev) => prev.filter((a) => a.id !== article.id));
     } else {
-      await saveBookmark(userId, article.id, article as unknown as Record<string, unknown>);
       setBookmarkedIds((prev) => new Set([...prev, article.id]));
       setBookmarkData((prev) => [article, ...prev]);
     }
@@ -577,6 +582,8 @@ export function LibraryClient({ userId, initialInterests, savedBookmarks, readwi
           </>
         )}
       </div>}
+
+      {bookmarkError && <p role="alert" className="text-sm text-destructive mb-4">{bookmarkError}</p>}
 
       {/* Content by tab */}
       {tab === "statpearls" && (
