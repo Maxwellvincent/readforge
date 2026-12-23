@@ -4,6 +4,7 @@ import {
   gradeCompression,
   gradeMeanings,
   gradeRecall,
+  gradeRecap,
   generateVignette,
 } from "@/lib/training/ai";
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
@@ -21,6 +22,8 @@ export async function POST(request: Request) {
     switch (body.action) {
       case "gradeRecall":
         return Response.json(await gradeRecall(body));
+      case "gradeRecap":
+        return Response.json(await gradeRecap(body));
       case "buildLadder":
         return Response.json(await buildLadder(body.section));
       case "gradeAnswer":

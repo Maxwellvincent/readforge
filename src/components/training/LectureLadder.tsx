@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { GraduationCap, Eye, Lightbulb, Upload, CheckCircle2, Zap, Layers, AlertTriangle, Trash2, Pencil, Check } from "lucide-react";
-import type { AnswerGrade, Ladder, LectureSection, RecallGrade } from "@/lib/training/ai";
+import type { AnswerGrade, Ladder, LectureSection, RecapGrade } from "@/lib/training/ai";
 import type { Lecture, LectureSummary } from "@/lib/training/lectures";
+import { openIdeas, type RecapUnit } from "@/lib/training/recap";
 import { sectionForAI } from "@/lib/training/slides";
 import { deletePdf, getPdf, savePdf } from "@/lib/training/slideStore";
 import { LectureText, SlideViewer } from "./lecture/SlideViewer";
@@ -25,6 +26,8 @@ import {
   useStopwatch,
   useTrainingProfile,
 } from "./shared";
+import { Dictate, joinSpoken } from "./Dictate";
+import { RecapResult } from "./RecapResult";
 
 type Phase = "setup" | "sections" | "read" | "ladder" | "done";
 type Mode = "quick" | "full";
@@ -41,6 +44,11 @@ interface StepResult {
   feedback: string;
   expected: string;
   tags: ErrorTag[];
+  answer: string;
+  /** Ideas this answer explained, and whether slides or a hint were used to write it. */
+  covered: string[];
+  helped: boolean;
+  recap?: RecapGrade;
 }
 
 export function LectureLadder() {
@@ -63,6 +71,8 @@ export function LectureLadder() {
   const [hintsShown, setHintsShown] = useState(0);
   const [peeks, setPeeks] = useState(0);
   const [peeking, setPeeking] = useState(false);
+  const [peekedStep, setPeekedStep] = useState(false);
+  const [listening, setListening] = useState(false);
   const [grade, setGrade] = useState<StepResult | null>(null);
   const [results, setResults] = useState<StepResult[]>([]);
   const [readSeconds, setReadSeconds] = useState(0);
@@ -111,6 +121,11 @@ export function LectureLadder() {
   const item = items[step];
   const sectionWeak = results.some((r) => r.score < WEAK_SCORE);
   const isReconstruction = item?.skill === "reconstruction";
+  // Ideas already explained from memory count in the last step; ones written with the slides or a hint are asked again.
+  const fromMemory = results.filter((r) => !r.helped);
+  const coveredIds = [...new Set(fromMemory.flatMap((r) => r.covered))];
+  const ideas = openIdeas(ladder?.ideaUnits ?? [], coveredIds);
+  const helpedIds = new Set(results.filter((r) => r.helped).flatMap((r) => r.covered));
   const hintCap = item ? profile?.hints[item.skill] ?? 2 : 0;
 
   // "Quick pass this chapter" from My Books hands over the chapter text.
@@ -226,6 +241,8 @@ export function LectureLadder() {
     setGrade(null);
     setAnswer("");
     setHintsShown(0);
+    setPeeking(false);
+    setPeekedStep(false);
     setSlideAt(0);
     setSeenSlides(new Set([0]));
     reading.reset();
@@ -262,14 +279,15 @@ export function LectureLadder() {
     try {
       let result: StepResult;
       if (isReconstruction) {
-        const g = await api<RecallGrade>("/api/training/ai", {
-          action: "gradeRecall",
-          kind: "reconstruction",
+        const g = await api<RecapGrade>("/api/training/ai", {
+          action: "gradeRecap",
           sourceText: sectionForAI(section).text,
           ideaUnits: ladder.ideaUnits,
           answer,
+          earlier: fromMemory.map((r) => r.answer),
+          covered: coveredIds,
         });
-        result = { skill: item.skill, score: g.score, hints: 0, feedback: g.feedback, expected: item.expected, tags: g.errorTags };
+        result = { skill: item.skill, score: g.score, hints: 0, feedback: g.feedback, expected: item.expected, tags: g.errorTags, answer, covered: [], helped: false, recap: g };
       } else {
         const g = await api<AnswerGrade>("/api/training/ai", {
           action: "gradeAnswer",
@@ -278,10 +296,11 @@ export function LectureLadder() {
           expected: item.expected,
           answer,
           context: sectionForAI(section).text,
+          ideaUnits: ladder.ideaUnits,
         });
         // Each hint used costs 15 points so cued and independent scores stay honest.
         const score = Math.max(0, g.score - hintsShown * 15);
-        result = { skill: item.skill, score, hints: hintsShown, feedback: g.feedback, expected: item.expected, tags: g.errorTags };
+        result = { skill: item.skill, score, hints: hintsShown, feedback: g.feedback, expected: item.expected, tags: g.errorTags, answer, covered: g.covered, helped: peekedStep || hintsShown > 0 };
       }
       setGrade(result);
       setResults((r) => [...r, result]);
@@ -300,6 +319,7 @@ export function LectureLadder() {
       setHintsShown(0);
       setGrade(null);
       setPeeking(false);
+      setPeekedStep(false);
       return;
     }
     // Section finished: save.
@@ -616,7 +636,7 @@ export function LectureLadder() {
                 <p className="text-xs uppercase tracking-wider text-sky-400">
                   {sectionMode === "quick" ? "Step" : "Level"} {step + 1} of {items.length} · {SKILLS[item.skill]?.label}
                 </p>
-                <p className="font-medium mt-1">{item.question}</p>
+                <p className="font-medium mt-1">{isReconstruction ? "From memory, fill in what's left." : item.question}</p>
               </div>
 
               {!isReconstruction && (
@@ -624,6 +644,7 @@ export function LectureLadder() {
                   <GhostButton
                     onClick={() => {
                       if (!peeking) setPeeks((p) => p + 1);
+                      if (!grade) setPeekedStep(true);
                       setPeeking(!peeking);
                     }}
                   >
@@ -637,10 +658,13 @@ export function LectureLadder() {
                 </div>
               )}
               {isReconstruction && (
-                <p className="text-sm text-muted-foreground">Text locked. Explain the whole section from memory, including how the pieces connect.</p>
+                <StillToExplain explained={ideas.explained} missing={ideas.missing} helpedIds={helpedIds} />
               )}
 
-              <TextArea rows={isReconstruction ? 8 : 4} value={answer} onChange={(e) => setAnswer(e.target.value)} disabled={!!grade} />
+              <div className="space-y-2">
+                <TextArea rows={isReconstruction ? 6 : 4} value={answer} onChange={(e) => setAnswer(e.target.value)} disabled={!!grade} />
+                {!grade && !loading && <Dictate key={step} onText={(t) => setAnswer((a) => joinSpoken(a, t))} onListening={setListening} />}
+              </div>
 
               {!grade && !isReconstruction && (
                 <div className="space-y-2">
@@ -662,8 +686,8 @@ export function LectureLadder() {
               <ErrorBox message={error} />
 
               {!grade ? (
-                <PrimaryButton loading={loading} disabled={answer.trim().length < 3} onClick={submit}>
-                  Check
+                <PrimaryButton loading={loading} disabled={listening || answer.trim().length < 3} onClick={submit}>
+                  {listening ? "Stop the mic to check" : "Check"}
                 </PrimaryButton>
               ) : (
                 <div className="space-y-3">
@@ -672,6 +696,7 @@ export function LectureLadder() {
                     <ErrorTagList tags={grade.tags} />
                   </div>
                   <p className="text-sm">{grade.feedback}</p>
+                  {grade.recap && <RecapResult grade={grade.recap} />}
                   <details className="text-sm text-muted-foreground">
                     <summary className="cursor-pointer">Model answer</summary>
                     <p className="mt-2">{grade.expected}</p>
@@ -686,7 +711,7 @@ export function LectureLadder() {
               <div className="xl:sticky xl:top-4">
                 {isReconstruction ? (
                   <Panel className="text-sm text-muted-foreground">
-                    Slides locked for this step. Rebuild all {slideCountHere} slides of this section from memory.
+                    Slides locked for this step, so what you write comes from memory.
                   </Panel>
                 ) : peeking ? (
                   <Panel className="p-4 space-y-4">
@@ -715,6 +740,37 @@ export function LectureLadder() {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The last step: what you've already explained, and the big ideas still to say from memory. */
+function StillToExplain({ explained, missing, helpedIds }: { explained: RecapUnit[]; missing: RecapUnit[]; helpedIds: Set<string> }) {
+  return (
+    <div className="space-y-4 text-sm">
+      {explained.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="font-medium">Already counted from your earlier answers</p>
+          {explained.map((u) => (
+            <p key={u.id} className="flex items-start gap-2 text-muted-foreground">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" /> {u.text}
+            </p>
+          ))}
+        </div>
+      )}
+      <div className="space-y-1.5">
+        <p className="font-medium">{explained.length ? "Still to explain" : "Explain these"}</p>
+        <ul className="list-disc pl-5 space-y-1">
+          {missing.map((u) => (
+            <li key={u.id}>
+              {u.ask}
+              {helpedIds.has(u.id) && <span className="text-muted-foreground"> (you had this with help, so say it once from memory)</span>}
+            </li>
+          ))}
+          {explained.length + missing.length > 1 && <li>How do these ideas fit together?</li>}
+        </ul>
+      </div>
+      <p className="text-muted-foreground">A sentence for each is enough. Small facts are optional and don&apos;t change your score.</p>
     </div>
   );
 }

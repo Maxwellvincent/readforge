@@ -7,6 +7,7 @@ import {
   type SkillGroupId,
   type SkillId,
 } from "./skills";
+import { newestRuleOnly } from "./recap";
 
 export interface AttemptRow {
   skill: string;
@@ -19,6 +20,8 @@ export interface AttemptRow {
   seconds: number | null;
   words: number | null;
   error_tags: string[] | null;
+  /** Which scoring rule produced the score (see recap.ts). */
+  rule?: number;
   created_at: string;
 }
 
@@ -60,8 +63,11 @@ export function computePowerStats(rows: AttemptRow[]): PowerStats {
     (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
   );
 
+  // Scores only: recaps were scored more harshly before rule 2, and that jump isn't growth.
+  const scored = newestRuleOnly(sorted);
+
   const bySkill = new Map<string, AttemptRow[]>();
-  for (const r of sorted) {
+  for (const r of scored) {
     if (!(r.skill in SKILLS)) continue;
     const list = bySkill.get(r.skill) ?? [];
     list.push(r);
@@ -100,18 +106,18 @@ export function computePowerStats(rows: AttemptRow[]): PowerStats {
     ? Math.round(average(recentTimed.map((r) => (r.words! / r.seconds!) * 60)))
     : null;
 
-  const indep = sorted.filter((r) => r.hints_used === 0 && r.skill !== "cued_recall" && r.skill !== "recognition");
-  const cued = sorted.filter((r) => r.hints_used > 0 || r.skill === "cued_recall");
-  const delayed = sorted.filter((r) => r.skill === "delayed_recall");
+  const indep = scored.filter((r) => r.hints_used === 0 && r.skill !== "cued_recall" && r.skill !== "recognition");
+  const cued = scored.filter((r) => r.hints_used > 0 || r.skill === "cued_recall");
+  const delayed = scored.filter((r) => r.skill === "delayed_recall");
   const withRereads = sorted.filter((r) => r.rereads !== null && r.rereads !== undefined);
-  const withConf = sorted.filter((r) => r.confidence);
+  const withConf = scored.filter((r) => r.confidence);
 
   const calibrationGap = withConf.length
     ? average(withConf.slice(-10).map((r) => confidenceToPercent(r.confidence!) - r.score))
     : NaN;
 
   const domainAvg = (d: string) => {
-    const xs = sorted.filter((r) => r.domain === d).slice(-20).map((r) => r.score);
+    const xs = scored.filter((r) => r.domain === d).slice(-20).map((r) => r.score);
     return xs.length ? round(average(xs)) : null;
   };
 
@@ -122,7 +128,7 @@ export function computePowerStats(rows: AttemptRow[]): PowerStats {
 
   // Weekly series per group
   const weeks = new Map<string, AttemptRow[]>();
-  for (const r of sorted) {
+  for (const r of scored) {
     const d = new Date(r.created_at);
     const monday = new Date(d);
     monday.setDate(d.getDate() - ((d.getDay() + 6) % 7));
