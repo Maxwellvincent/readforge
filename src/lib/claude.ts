@@ -160,7 +160,7 @@ Include a mix of:
 - main idea
 
 PASSAGE:
-${passage.slice(0, 3000)}
+${passage.slice(0, 4000)}
 
 Respond ONLY with a JSON array:
 [

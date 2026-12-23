@@ -1,6 +1,7 @@
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
 import { logReading, recentReading, setEntryScore, QUESTION_SKILL } from "@/lib/reading/log";
 import { recordAnswers } from "@/lib/levels/store";
+import { countsForLevel } from "@/lib/speed/passage";
 import type { LevelSkillId } from "@/lib/levels/skills";
 
 export const dynamic = "force-dynamic";
@@ -36,11 +37,13 @@ export async function POST(request: Request) {
   if (!user) return unauthorized();
   try {
     const body = await request.json();
-    const items = answersToSkills(body.answers);
+    let items = answersToSkills(body.answers);
     let id: string;
     if (typeof body.id === "string" && typeof body.score === "number") {
       id = body.id.slice(0, 100);
-      await setEntryScore(user.uid, id, body.score, Number(body.correct) || 0, Number(body.total) || 0);
+      const { words } = await setEntryScore(user.uid, id, body.score, Number(body.correct) || 0, Number(body.total) || 0);
+      // A quiz on a speed run too short to count is practice: no skill moves.
+      if (!countsForLevel(words)) items = [];
     } else {
       id = await logReading(user.uid, body);
     }

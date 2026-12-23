@@ -7,12 +7,9 @@ import {
   Loader2, Maximize2, X, Target,
 } from "lucide-react";
 import { SteppedQuiz, fromCars, type StepQuestion } from "@/components/quiz/SteppedQuiz";
-import type { Article } from "@/types";
-import { levelLabel, levelBadgeColor } from "@/lib/utils";
-
-function stripHtml(html: string): string {
-  return html.replace(/<[^>]*>/g, " ").replace(/&[a-z]+;/gi, " ").replace(/\s+/g, " ").trim();
-}
+import { countsForLevel, MIN_LEVEL_WORDS, nextTarget } from "@/lib/speed/passage";
+import type { SpeedText, TextKind } from "@/lib/speed/types";
+import { TextPicker } from "./TextPicker";
 
 interface Props {
   userId: string | null;
@@ -21,163 +18,6 @@ interface Props {
 }
 
 type QuizQuestion = StepQuestion;
-
-const SAMPLE_TEXTS: {
-  title: string;
-  level: string;
-  source: string;
-  text: string;
-  quiz: QuizQuestion[];
-}[] = [
-  {
-    title: "The Nature of Consciousness",
-    level: "Graduate",
-    source: "Philosophy of Mind",
-    text: `Consciousness remains one of the most perplexing phenomena in science and philosophy. Despite remarkable advances in neuroscience, the hard problem of consciousness — why physical processes give rise to subjective experience — continues to challenge researchers. The brain processes information through billions of neurons firing in coordinated patterns, yet somewhere in this electrochemical symphony emerges the felt quality of experience: the redness of red, the sharpness of pain, the warmth of joy. Some philosophers argue that consciousness is an emergent property of sufficiently complex information processing systems. Others maintain that subjective experience is fundamentally irreducible to physical description, no matter how complete our understanding of brain mechanisms becomes. The debate has profound implications not only for philosophy of mind but for artificial intelligence, medicine, and our understanding of what it means to be human. If consciousness can emerge from physical processes, then it may be possible to create artificial consciousness. If it cannot, then something essential about human experience will forever elude computational simulation.`,
-    quiz: [
-      {
-        question: "What do researchers call the 'hard problem' of consciousness?",
-        options: [
-          "Why the brain has billions of neurons",
-          "Why physical processes give rise to subjective experience",
-          "How to build artificial intelligence systems",
-          "Why emotions are difficult to measure scientifically",
-        ],
-        correctIndex: 1,
-      },
-      {
-        question: "What does the author suggest would be possible if consciousness emerges from physical processes?",
-        options: [
-          "Improved understanding of emotions",
-          "Better treatments for neurological disease",
-          "Creating artificial consciousness",
-          "Solving the problem of chronic pain",
-        ],
-        correctIndex: 2,
-      },
-      {
-        question: "Which of the following is an example of the 'felt quality of experience' mentioned?",
-        options: [
-          "Neural firing patterns in the cortex",
-          "Electrochemical gradients across membranes",
-          "The redness of red and the sharpness of pain",
-          "Complex information processing algorithms",
-        ],
-        correctIndex: 2,
-      },
-      {
-        question: "What do philosophers who reject the emergent view of consciousness believe?",
-        options: [
-          "Consciousness is a product of quantum mechanics",
-          "Subjective experience cannot be reduced to physical description",
-          "The brain is too simple to generate consciousness",
-          "Consciousness exists only in humans",
-        ],
-        correctIndex: 1,
-      },
-    ],
-  },
-  {
-    title: "The Political Economy of Climate",
-    level: "College",
-    source: "Policy Studies",
-    text: `The transition to a low-carbon economy presents both extraordinary opportunities and significant structural challenges. Nations dependent on fossil fuel exports face potentially catastrophic economic disruption as renewable energy costs continue their dramatic decline. However, the assumption that environmental protection and economic development are inherently in tension represents a false dichotomy, one that has increasingly been challenged by empirical evidence. Countries that invested early in clean energy infrastructure have not only reduced emissions but created new industries, generated employment, and improved public health outcomes that translate into measurable economic gains. The distributional consequences of climate policy, however, remain deeply contested. Carbon pricing mechanisms, while economically efficient, can impose disproportionate burdens on lower-income households who spend a larger share of income on energy. This tension between efficiency and equity must be resolved through careful policy design if climate action is to achieve the broad political coalition necessary for implementation at the required scale and speed.`,
-    quiz: [
-      {
-        question: "What does the author call a 'false dichotomy'?",
-        options: [
-          "The idea that carbon pricing hurts the poor",
-          "The assumption that environmental protection and economic growth are inherently opposed",
-          "The conflict between national and international climate policy",
-          "The debate between solar and wind energy",
-        ],
-        correctIndex: 1,
-      },
-      {
-        question: "What specific problem does the author identify with carbon pricing?",
-        options: [
-          "It is too politically unpopular to implement",
-          "It does not actually reduce carbon emissions",
-          "It can place disproportionate burdens on lower-income households",
-          "It only works in highly developed economies",
-        ],
-        correctIndex: 2,
-      },
-      {
-        question: "What have early clean energy investors gained beyond emissions reductions?",
-        options: [
-          "Geopolitical dominance over oil-exporting nations",
-          "New industries, employment, and improved public health outcomes",
-          "Exemptions from international climate agreements",
-          "Reduced dependence on nuclear power",
-        ],
-        correctIndex: 1,
-      },
-      {
-        question: "What does the author say climate action requires to succeed at scale?",
-        options: [
-          "Technological breakthroughs in energy storage",
-          "Mandatory international treaties",
-          "A broad political coalition",
-          "Carbon taxes set at a global rate",
-        ],
-        correctIndex: 2,
-      },
-    ],
-  },
-  {
-    title: "Narrative and Identity",
-    level: "Professional",
-    source: "Literary Theory",
-    text: `The narrative self — the story we construct about who we are — is not a passive reflection of experience but an active, ongoing creation that shapes how we perceive and engage with the world. Philosophers from Aristotle to Paul Ricoeur have argued that identity is fundamentally temporal: we are not static entities but characters in a story that unfolds through time. This narrative understanding of selfhood has important implications for how we approach questions of moral responsibility, authenticity, and personal growth. The stories we tell about ourselves are always selective, always shaped by present concerns projected onto the past and anticipated futures. Memory, far from being a neutral archive, is reconstructive; each act of recall reshapes the remembered event according to current understanding and need. The self is thus not a substance but a process, not a fixed point but a moving center of narrative gravity around which experience coheres and through which meaning is made.`,
-    quiz: [
-      {
-        question: "How does the author describe the narrative self?",
-        options: [
-          "A passive reflection of lived experience",
-          "A biological record stored in long-term memory",
-          "An active, ongoing creation that shapes perception",
-          "A fixed identity established in childhood",
-        ],
-        correctIndex: 2,
-      },
-      {
-        question: "Which philosophers does the author cite regarding temporal identity?",
-        options: [
-          "Plato and Immanuel Kant",
-          "Aristotle and Paul Ricoeur",
-          "Descartes and David Hume",
-          "Nietzsche and Martin Heidegger",
-        ],
-        correctIndex: 1,
-      },
-      {
-        question: "What does the author say about memory?",
-        options: [
-          "It is a neutral and reliable archive of the past",
-          "It is entirely unreliable and should be distrusted",
-          "It is reconstructive — reshaped with each act of recall",
-          "It determines future behavior more than conscious thought",
-        ],
-        correctIndex: 2,
-      },
-      {
-        question: "According to the passage, what is the self?",
-        options: [
-          "A fixed biological substance located in the brain",
-          "A collection of unchanging memories",
-          "Not a substance but a process — a moving center of narrative gravity",
-          "A static entity that accumulates experience over time",
-        ],
-        correctIndex: 2,
-      },
-    ],
-  },
-];
-
-function nextTarget(wpm: number): number {
-  return Math.round((wpm * 1.1) / 25) * 25;
-}
 
 // Where a speed sits, not how good a reader you are. Most adults read
 // non-fiction silently at 175–300 WPM, about 238 on average (Brysbaert 2019,
@@ -208,15 +48,9 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
   // Track current WPM locally so levelUp persists within session
   const [localCurrentWpm, setLocalCurrentWpm] = useState(currentWpm);
 
-  // text source: "sample" | "library" | "custom"
-  const [textSource, setTextSource] = useState<"sample" | "library" | "custom">("sample");
-  const [selectedText, setSelectedText] = useState(0);
+  const [textSource, setTextSource] = useState<TextKind | "custom">("curated");
+  const [picked, setPicked] = useState<SpeedText | null>(null);
   const [customText, setCustomText] = useState("");
-
-  // Library articles
-  const [libraryArticles, setLibraryArticles] = useState<Article[]>([]);
-  const [libraryLoading, setLibraryLoading] = useState(false);
-  const [selectedLibraryIdx, setSelectedLibraryIdx] = useState(0);
 
   const startWpm = Math.round(localCurrentWpm / 25) * 25;
   const [wpm, setWpm] = useState(startWpm);
@@ -245,37 +79,13 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
   // Ramp: speed eases from the session speed up to the next target across the passage.
   const [ramp, setRamp] = useState(false);
 
-  // Fetch live library articles once on mount
-  useEffect(() => {
-    setLibraryLoading(true);
-    fetch("/api/articles?limit=20")
-      .then((r) => r.json())
-      .then((data: Article[]) => {
-        if (Array.isArray(data) && data.length > 0) {
-          // Shuffle so order is random each visit
-          const shuffled = [...data].sort(() => Math.random() - 0.5);
-          setLibraryArticles(shuffled);
-          // Pick random start index
-          setSelectedLibraryIdx(0);
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLibraryLoading(false));
-  }, []);
-
-  const activeText =
-    textSource === "custom" ? customText
-    : textSource === "library"
-      ? stripHtml(libraryArticles[selectedLibraryIdx]?.content ?? libraryArticles[selectedLibraryIdx]?.excerpt ?? "")
-      : SAMPLE_TEXTS[selectedText].text;
-
-  const activeQuiz: QuizQuestion[] | null = textSource === "sample" ? SAMPLE_TEXTS[selectedText].quiz : genQuiz;
-  const activeTitle =
-    textSource === "sample" ? SAMPLE_TEXTS[selectedText].title
-    : textSource === "library" ? (libraryArticles[selectedLibraryIdx]?.title ?? "Live article")
-    : "Custom text";
-  const activeArticleId = textSource === "library" ? libraryArticles[selectedLibraryIdx]?.id : undefined;
+  const activeText = textSource === "custom" ? customText : (picked?.text ?? "");
+  const activeQuiz: QuizQuestion[] | null = (textSource !== "custom" && picked?.quiz) || genQuiz;
+  const activeTitle = textSource === "custom" ? "Custom text" : (picked?.title ?? "");
+  const activeArticleId = textSource === "custom" ? undefined : picked?.key;
   const words = activeText.trim().split(/\s+/).filter(Boolean);
+  // Too short to measure speed or quiz fairly: practice, never a level-up.
+  const counts = countsForLevel(words.length);
   const currentWord = words[wordIndex] ?? "";
   const pivotIndex = getPivotIndex(currentWord);
   const rampTarget = nextTarget(wpm);
@@ -362,7 +172,7 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
         body: JSON.stringify({
           passage: activeText,
           mode: "comprehension",
-          level: textSource === "library" ? libraryArticles[selectedLibraryIdx]?.reading_level : undefined,
+          level: textSource === "custom" ? undefined : picked?.level,
           count: 5,
         }),
       });
@@ -379,11 +189,11 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
   }
 
   // Score is saved onto this run's result; typed questions also move Level Up skills.
-  function submitQuiz(picked: number[], score: number) {
+  function submitQuiz(chosen: number[], score: number) {
     if (!activeQuiz) return;
     setComprehensionScore(score);
     setQuizSubmitted(true);
-    const correct = picked.filter((a, i) => a === activeQuiz[i].correctIndex).length;
+    const correct = chosen.filter((a, i) => a === activeQuiz[i].correctIndex).length;
     const { id, logId } = runIds.current;
     const post = (url: string, body: unknown) =>
       fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
@@ -393,7 +203,7 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
       score,
       correct,
       total: activeQuiz.length,
-      answers: activeQuiz.map((q, i) => ({ type: q.type, question: q.question, correct: picked[i] === q.correctIndex })),
+      answers: counts ? activeQuiz.map((q, i) => ({ type: q.type, question: q.question, correct: chosen[i] === q.correctIndex })) : [],
     });
   }
 
@@ -405,12 +215,12 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
         const res = await fetch("/api/speed/save", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "levelUp", currentWpm: next }),
+          body: JSON.stringify({ action: "levelUp", id: runIds.current.id, comprehensionScore }),
           signal: AbortSignal.timeout(15000),
         });
-        if (!res.ok) throw new Error();
-      } catch {
-        setLevelError("Couldn't save your new level. Try again.");
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error);
+      } catch (e) {
+        setLevelError((e instanceof Error && e.name !== "TimeoutError" && e.message) || "Couldn't save your new level. Try again.");
         return;
       }
     }
@@ -426,7 +236,7 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
 
   // Comprehension gates level-up: need >= 70% to advance
   const passedComprehension = comprehensionScore !== null && comprehensionScore >= 70;
-  const canLevelUp = quizSubmitted && passedComprehension;
+  const canLevelUp = counts && quizSubmitted && passedComprehension;
 
   // The RSVP display — reused in both normal and focus mode
   function RSVPDisplay({ fullscreen = false }: { fullscreen?: boolean }) {
@@ -503,11 +313,7 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
               <span className="font-bold text-[var(--sand-ink)]">{liveWpm} WPM</span>
               <span className="text-xs text-muted-foreground">·</span>
               <span className="text-xs text-muted-foreground">
-                {textSource === "sample"
-                  ? SAMPLE_TEXTS[selectedText].title
-                  : textSource === "library"
-                  ? (libraryArticles[selectedLibraryIdx]?.title ?? "Live Article")
-                  : "Custom Text"}
+                {activeTitle}
               </span>
             </div>
             <button
@@ -584,102 +390,26 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-semibold">Choose Your Text</h2>
             {/* Source tabs */}
-            <div className="flex gap-1 text-xs">
-              {(["sample", "library", "custom"] as const).map((src) => (
+            <div className="flex gap-1 text-sm">
+              {(["curated", "live", "custom"] as const).map((src) => (
                 <button
                   key={src}
-                  onClick={() => { setTextSource(src); reset(); }}
-                  className={`px-3 py-1.5 rounded-lg border transition-colors capitalize ${
+                  onClick={() => { if (src !== textSource) { setTextSource(src); setPicked(null); reset(); } }}
+                  aria-pressed={textSource === src}
+                  className={`px-3 py-1.5 rounded-lg border transition-colors ${
                     textSource === src
-                      ? "bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] border-primary/40 text-primary"
-                      : "border-border text-muted-foreground hover:border-primary/30"
+                      ? "bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] border-primary/50 text-foreground font-medium"
+                      : "border-border text-foreground hover:border-primary/40"
                   }`}
                 >
-                  {src === "sample" ? "Curated" : src === "library" ? "Live Articles" : "Custom"}
+                  {src === "curated" ? "Curated" : src === "live" ? "Live Articles" : "Custom"}
                 </button>
               ))}
             </div>
           </div>
 
-          {/* SAMPLE TEXTS — with quiz */}
-          {textSource === "sample" && (
-            <>
-              <div className="flex gap-2 flex-wrap mb-3">
-                {SAMPLE_TEXTS.map((t, i) => (
-                  <button
-                    key={i}
-                    onClick={() => { setSelectedText(i); reset(); }}
-                    className={`text-xs px-3 py-2 rounded-lg border transition-colors ${
-                      selectedText === i
-                        ? "bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] border-primary/40 text-primary"
-                        : "border-border text-muted-foreground hover:border-primary/30"
-                    }`}
-                  >
-                    <span className="font-medium">{t.title}</span>
-                    <span className="ml-1 opacity-60">· {t.level}</span>
-                  </button>
-                ))}
-              </div>
-              <p className="text-xs text-muted-foreground line-clamp-2 mb-2">
-                {SAMPLE_TEXTS[selectedText].text.slice(0, 140)}...
-              </p>
-              <p className="text-xs text-primary/60">✓ Comprehension quiz included — required to level up</p>
-            </>
-          )}
-
-          {/* LIBRARY ARTICLES — fresh from RSS */}
-          {textSource === "library" && (
-            <>
-              {libraryLoading ? (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground py-4">
-                  <Loader2 className="w-4 h-4 animate-spin" /> Loading live articles...
-                </div>
-              ) : libraryArticles.length === 0 ? (
-                <p className="text-sm text-muted-foreground py-4">No articles loaded. Check connection.</p>
-              ) : (
-                <>
-                  <div className="grid sm:grid-cols-2 gap-2 mb-3 max-h-64 overflow-y-auto pr-1">
-                    {libraryArticles.map((article, i) => (
-                      <button
-                        key={article.id}
-                        onClick={() => { setSelectedLibraryIdx(i); reset(); }}
-                        className={`text-left text-xs px-3 py-2.5 rounded-lg border transition-colors ${
-                          selectedLibraryIdx === i
-                            ? "bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] border-primary/40"
-                            : "border-border hover:border-primary/30"
-                        }`}
-                      >
-                        <p className={`font-medium line-clamp-1 mb-1 ${selectedLibraryIdx === i ? "text-primary" : ""}`}>
-                          {article.title}
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <span className={`px-1.5 py-0.5 rounded text-xs ${levelBadgeColor(article.reading_level)}`}>
-                            {levelLabel(article.reading_level)}
-                          </span>
-                          <span className="text-muted-foreground truncate">{article.source}</span>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs text-muted-foreground">
-                      {libraryArticles[selectedLibraryIdx]?.title ?? ""}
-                    </p>
-                    <button
-                      onClick={() => {
-                        const idx = Math.floor(Math.random() * libraryArticles.length);
-                        setSelectedLibraryIdx(idx);
-                        reset();
-                      }}
-                      className="text-xs text-primary/70 hover:text-primary transition-colors flex items-center gap-1"
-                    >
-                      <RotateCcw className="w-3 h-3" /> Shuffle
-                    </button>
-                  </div>
-                  <p className="text-xs text-muted-foreground/60 mt-1">A quiz is made from the article when you finish · 70%+ to level up</p>
-                </>
-              )}
-            </>
+          {textSource !== "custom" && (
+            <TextPicker kind={textSource} selectedKey={picked?.key ?? null} onPick={(t) => { setPicked(t); reset(); }} />
           )}
 
           {/* CUSTOM */}
@@ -692,9 +422,12 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
             />
           )}
 
-          <p className="text-xs text-muted-foreground mt-3">
-            {words.length} words · ~{Math.round(Math.max(1, words.length / wpm))} min at {wpm} WPM
-          </p>
+          {words.length > 0 && (
+            <p className="text-sm text-muted-foreground mt-3">
+              {words.length} words · ~{Math.round(Math.max(1, words.length / wpm))} min at {wpm} WPM
+              {!counts && <> · Practice only: texts under {MIN_LEVEL_WORDS} words can&apos;t raise your level.</>}
+            </p>
+          )}
         </div>
 
         {/* WPM Control */}
@@ -820,7 +553,9 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
                       {comprehensionScore}% comprehension — keep building at this speed
                     </p>
                     <p className="text-xs opacity-80">
+                      {!counts ? `This text is under ${MIN_LEVEL_WORDS} words, so it's practice only. Pick a longer one to level up.` : <>
                       Need 70%+ comprehension to advance. Read {wpm} WPM again and focus on retention before leveling up.
+                      </>}
                     </p>
                   </>
                 )}
@@ -830,7 +565,11 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
             {!quizSubmitted && (
               <div className="bg-muted/40 rounded-xl p-4 mb-4 text-sm text-muted-foreground flex items-start gap-3">
                 <Target className="w-4 h-4 mt-0.5 shrink-0 text-primary" />
-                <p>Speed alone isn&apos;t enough — test your comprehension below to unlock level-up. You need 70%+ to advance.</p>
+                <p>
+                  {counts
+                    ? "Speed alone isn't enough. Test your comprehension below to unlock level-up. You need 70%+ to advance."
+                    : `Practice only: this text is under ${MIN_LEVEL_WORDS} words, so it can't raise your level.`}
+                </p>
               </div>
             )}
 
@@ -880,7 +619,7 @@ export function RSVPTrainer({ userId, currentWpm, baselineWpm }: Props) {
               <div className="flex items-center gap-3 mb-5">
                 <BookOpen className="w-5 h-5 text-primary" />
                 <h3 className="font-bold text-lg">Comprehension Quiz</h3>
-                <span className="text-xs text-muted-foreground ml-auto">70% or above unlocks level-up</span>
+                <span className="text-xs text-muted-foreground ml-auto">{counts ? "70% or above unlocks level-up" : "Practice only"}</span>
               </div>
             )}
             <SteppedQuiz key={activeQuiz[0]?.question} questions={activeQuiz} onSubmit={submitQuiz} />
