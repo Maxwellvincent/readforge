@@ -55,8 +55,10 @@ export async function logReading(uid: string, body: Record<string, unknown>): Pr
 }
 
 /** Fill in a quiz score on an earlier entry (RSVP saves before the quiz). */
-export async function setEntryScore(uid: string, id: string, score: number, correct: number, total: number) {
-  await col(uid).doc(id).set({ score: Math.round(score), correct, total }, { merge: true });
+export async function setEntryScore(uid: string, id: string, score: number, correct: number, total: number): Promise<{ words: number | null }> {
+  const ref = col(uid).doc(id);
+  await ref.set({ score: Math.round(score), correct, total }, { merge: true });
+  return { words: num((await ref.get()).get("words")) };
 }
 
 export async function recentReading(uid: string, limit = 15): Promise<ReadingEntry[]> {

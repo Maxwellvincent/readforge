@@ -276,14 +276,22 @@ function interestsRef(uid: string) {
   return userRef(uid).collection("trainingMeta").doc("interests");
 }
 
-export async function getInterests(uid: string): Promise<string[]> {
-  const snap = await interestsRef(uid).get();
-  const v = snap.data()?.interests;
+async function topicList(uid: string, field: "interests" | "readingTopics"): Promise<string[]> {
+  const v = (await interestsRef(uid).get()).data()?.[field];
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 }
 
-export async function setInterests(uid: string, interests: string[]): Promise<string[]> {
-  const clean = [...new Set(interests.map((i) => i.trim()).filter(Boolean))].slice(0, 12).map((i) => i.slice(0, 80));
-  await interestsRef(uid).set({ interests: clean, updatedAt: new Date().toISOString() });
+async function setTopicList(uid: string, field: "interests" | "readingTopics", list: string[]): Promise<string[]> {
+  const clean = [...new Set(list.map((i) => i.trim()).filter(Boolean))].slice(0, 12).map((i) => i.slice(0, 80));
+  await interestsRef(uid).set({ [field]: clean, updatedAt: new Date().toISOString() }, { merge: true });
   return clean;
 }
+
+export const getInterests = (uid: string) => topicList(uid, "interests");
+export const setInterests = (uid: string, interests: string[]) => setTopicList(uid, "interests", interests);
+
+// Topics added in the Speed Reading Trainer (a favorite manga, a disease). Kept
+// apart from interests, which also drive research searches: "One Piece" there
+// would bring back papers on one-piece implants.
+export const getReadingTopics = (uid: string) => topicList(uid, "readingTopics");
+export const setReadingTopics = (uid: string, topics: string[]) => setTopicList(uid, "readingTopics", topics);

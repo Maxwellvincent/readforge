@@ -102,7 +102,7 @@ async function gutenberg(id: number) {
   return book;
 }
 
-async function classicPassage(target: number, nonfiction: boolean | null, exclude: Set<string>): Promise<RealPassage | null> {
+export async function classicPassage(target: number, nonfiction: boolean | null, exclude: Set<string>): Promise<RealPassage | null> {
   const pool = shuffle(CLASSICS.filter((c) => nonfiction === null || !!c.nonfiction === nonfiction));
   for (const c of pool.slice(0, 2)) {
     const book = await gutenberg(c.id).catch(() => null);

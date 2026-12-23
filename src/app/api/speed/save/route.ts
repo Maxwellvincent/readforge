@@ -2,6 +2,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
 import { logReading } from "@/lib/reading/log";
+import { countsForLevel, MIN_LEVEL_WORDS, nextTarget } from "@/lib/speed/passage";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 // hang forever on "Saving..." when its connection never confirmed the write.
 //   { wpm, mode, rampTo?, title?, words? }        -> new result, returns { id, logId }
 //   { id, comprehensionScore } -> adds the quiz score afterwards (log entry via /api/reading/log)
-//   { action: "levelUp", currentWpm }              -> moves Current up after a passed quiz
+//   { action: "levelUp", id, comprehensionScore }  -> moves Current up after a passed quiz on a long enough text
 export async function POST(request: Request) {
   const { user } = await requireUser();
   if (!user) return unauthorized();
@@ -18,8 +19,15 @@ export async function POST(request: Request) {
     const userRef = adminDb().collection("users").doc(user.uid);
 
     if (body.action === "levelUp") {
-      const next = Math.round(Number(body.currentWpm));
-      if (!(next > 0 && next < 5000)) return Response.json({ error: "Invalid WPM" }, { status: 400 });
+      if (typeof body.id !== "string" || !body.id) return Response.json({ error: "Save this run first." }, { status: 400 });
+      const run = await userRef.collection("wpmTests").doc(body.id.slice(0, 100)).get();
+      const wpm = Number(run.get("wpm"));
+      if (!(wpm > 0)) return Response.json({ error: "Save this run first." }, { status: 400 });
+      if (!countsForLevel(run.get("words"))) {
+        return Response.json({ error: `Texts under ${MIN_LEVEL_WORDS} words are practice only.` }, { status: 400 });
+      }
+      if (!(Number(body.comprehensionScore) >= 70)) return Response.json({ error: "Needs 70% on the quiz." }, { status: 400 });
+      const next = nextTarget(wpm);
       await userRef.set({ currentWpm: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
       return Response.json({ ok: true, currentWpm: next });
     }
@@ -40,6 +48,7 @@ export async function POST(request: Request) {
       rampTo,
       comprehensionScore: typeof score === "number" ? Math.round(score) : null,
       articleId: typeof body.articleId === "string" ? body.articleId.slice(0, 200) : null,
+      words: typeof body.words === "number" ? Math.round(body.words) : null,
       mode,
       testedAt: FieldValue.serverTimestamp(),
     });

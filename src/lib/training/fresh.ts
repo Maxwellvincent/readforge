@@ -118,7 +118,7 @@ export async function pickFreshArticle(exclude: string[] = []): Promise<SourceTe
 
 // ── Interests ──
 
-function keywords(interests: string[]): string[] {
+export function keywords(interests: string[]): string[] {
   const stop = new Set(["in", "and", "or", "the", "of", "for", "on", "at", "to", "a", "an", "with", "play"]);
   return [...new Set(interests.flatMap((i) => i.toLowerCase().split(/[^a-z0-9]+/)).filter((w) => w.length > 1 && !stop.has(w)))];
 }
@@ -184,7 +184,7 @@ function scholarItem(p: ScholarPaper, words: string[]): FeedItem {
 }
 
 /** Article must carry most of the interest's words, so broad feeds don't leak in. */
-function articleFits(a: Article, words: string[]): number {
+export function articleFits(a: Article, words: string[]): number {
   const hits = matchesInterests(a, words);
   const need = words.length <= 2 ? words.length : words.length - 1;
   return hits >= need ? hits : 0;
