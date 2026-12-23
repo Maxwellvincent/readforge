@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ChevronLeft, ChevronRight, GraduationCap } from "lucide-react";
+import { ChevronLeft, ChevronRight, GraduationCap } from "lucide-react";
 import type { BookMeta } from "@/lib/books/store";
+import { BackLink } from "@/components/layout/BackLink";
+import { NextOnToday, useFromToday } from "@/components/training/NextOnToday";
 import { GhostButton } from "@/components/training/shared";
+import { withToday } from "@/lib/training/plan";
 
 interface Chapter {
   index: number;
@@ -16,6 +18,7 @@ interface Chapter {
 
 export function BookReader({ id }: { id: string }) {
   const router = useRouter();
+  const fromToday = useFromToday();
   const [book, setBook] = useState<BookMeta | null>(null);
   const [n, setN] = useState<number | null>(null);
   const [chapter, setChapter] = useState<Chapter | null>(null);
@@ -127,7 +130,7 @@ export function BookReader({ id }: { id: string }) {
       sec.title = `Part ${i + 1}: ${sec.text.split(/\s+/).slice(0, 6).join(" ")}…`;
     });
     sessionStorage.setItem("lecture-text", JSON.stringify({ title: `${book.title}: ${chapter.title}`, sections }));
-    router.push("/train/lecture");
+    router.push(fromToday ? withToday("/train/lecture") : "/train/lecture");
   }
 
   if (error) return <p className="p-8 text-sm text-red-500">{error}</p>;
@@ -140,9 +143,7 @@ export function BookReader({ id }: { id: string }) {
       <span hidden data-capture-source={book.title} />
       <div className="sticky top-0 z-40 bg-background/95 backdrop-blur-sm border-b border-border">
         <div className="max-w-3xl mx-auto px-6 h-14 flex items-center gap-3">
-          <Link href="/books" className="text-muted-foreground hover:text-foreground" aria-label="Back to My Books">
-            <ArrowLeft className="w-4 h-4" />
-          </Link>
+          <BackLink fallback={fromToday ? withToday("/books") : "/books"} nested iconOnly className="text-muted-foreground hover:text-foreground" />
           <p className="font-medium truncate flex-1">{book.title}</p>
           <select
             value={n}
@@ -185,6 +186,7 @@ export function BookReader({ id }: { id: string }) {
                 Next chapter <ChevronRight className="w-4 h-4" />
               </GhostButton>
             </div>
+            <NextOnToday current="reading" className="mt-6" />
           </>
         )}
       </article>

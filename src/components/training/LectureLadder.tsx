@@ -7,6 +7,7 @@ import type { AnswerGrade, Ladder, LectureSection, RecallGrade } from "@/lib/tra
 import type { Lecture, LectureSummary } from "@/lib/training/lectures";
 import { sectionForAI } from "@/lib/training/slides";
 import { deletePdf, getPdf, savePdf } from "@/lib/training/slideStore";
+import { NextOnToday, useFromToday } from "./NextOnToday";
 import { LectureText, SlideViewer } from "./lecture/SlideViewer";
 import { SKILLS, wordCount, wpm, type Domain, type ErrorTag } from "@/lib/training/skills";
 import { cn } from "@/lib/utils";
@@ -44,6 +45,7 @@ interface StepResult {
 }
 
 export function LectureLadder() {
+  const fromToday = useFromToday();
   const profile = useTrainingProfile();
   const [phase, setPhase] = useState<Phase>("setup");
   const [domain, setDomain] = useState<Domain>("medical");
@@ -129,9 +131,11 @@ export function LectureLadder() {
 
   // "Continue" from the dashboard plan: /train/lecture?continue=<id>
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get("continue");
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get("continue");
     if (!id) return;
-    window.history.replaceState(null, "", window.location.pathname);
+    params.delete("continue");
+    window.history.replaceState(null, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
     void resume(id);
   }, []);
 
@@ -439,6 +443,7 @@ export function LectureLadder() {
               )}
             </Panel>
           )}
+          {phase === "done" && <NextOnToday current="lecture" />}
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex rounded-xl border border-border p-1 text-sm">
               {(["quick", "full"] as Mode[]).map((m) => (
@@ -523,7 +528,7 @@ export function LectureLadder() {
               </p>
             </button>
           ))}
-          <Link href="/train" className="inline-block text-sm text-muted-foreground hover:text-foreground mt-2">
+          <Link href={fromToday ? "/dashboard" : "/train"} className="inline-block text-sm text-muted-foreground hover:text-foreground mt-2">
             End session
           </Link>
         </div>

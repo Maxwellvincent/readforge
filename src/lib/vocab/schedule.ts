@@ -25,7 +25,7 @@ export interface WordProgress {
 type Scheduler = Awaited<ReturnType<typeof DefaultScheduler>>;
 let scheduler: Promise<Scheduler> | null = null;
 function fsrs() {
-  // Long-term only: a word comes back the next day at the earliest, not in 10 minutes.
+  // Long-term only. This alone doesn't stop same-day reviews (see `nextDue`).
   scheduler ??= DefaultScheduler({ desiredRetention: 0.9, enableShortTerm: false, enableFuzz: true });
   return scheduler;
 }
@@ -54,6 +54,16 @@ export async function newProgress(now = new Date()): Promise<WordProgress> {
   return { ...progressFrom({ ...card, dueAt: tomorrow }, now), mastered: false, masteredAt: null };
 }
 
+const DAY_MS = 86_400_000;
+
+/**
+ * A word comes back the next day at the earliest. FSRS works in fractions of a day, so without this
+ * "Again" is due seconds later: the word stays in "Due now" and the day's reviews never finish.
+ */
+function nextDue(due: string | Date, now: Date): Date {
+  return new Date(Math.max(new Date(due).getTime(), now.getTime() + DAY_MS));
+}
+
 function revive(card: FsrsCard) {
   // ts-fsrs accepts the JSON shape back; dates as ISO strings are parsed.
   return { ...card, dueAt: new Date(card.dueAt), lastReviewAt: card.lastReviewAt ? new Date(String(card.lastReviewAt)) : undefined };
@@ -63,7 +73,8 @@ export async function review(p: WordProgress, grade: Grade, now = new Date()): P
   const s = await fsrs();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const result = s.review({ card: revive(p.fsrs) as any, grade: grade as 1 | 2 | 3 | 4 as Exclude<Rating, 0>, now });
-  return progressFrom(toJSON(result.card), now);
+  const card = toJSON(result.card);
+  return progressFrom({ ...card, dueAt: nextDue(card.dueAt, now).toISOString() }, now);
 }
 
 /** Days until the next review for each grade, like Anki's buttons. */
@@ -72,8 +83,8 @@ export async function previewIntervals(p: WordProgress, now = new Date()): Promi
   const out = {} as Record<Grade, number>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   for (const item of s.preview({ card: revive(p.fsrs) as any, now }) as Iterable<{ grade: number; card: { dueAt: Date | string } }>) {
-    const due = new Date(item.card.dueAt).getTime();
-    out[item.grade as Grade] = Math.max(0, (due - now.getTime()) / 86_400_000);
+    const due = nextDue(item.card.dueAt, now).getTime();
+    out[item.grade as Grade] = (due - now.getTime()) / DAY_MS;
   }
   return out;
 }

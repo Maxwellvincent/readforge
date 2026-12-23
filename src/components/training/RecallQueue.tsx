@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Brain, CheckCircle2, MinusCircle, XCircle } from "lucide-react";
 import type { RecallGrade } from "@/lib/training/ai";
 import { RECALL_STAGE_LABEL, type RecallStage } from "@/lib/training/recallSchedule";
@@ -16,6 +16,7 @@ import {
   TextArea,
   useStopwatch,
 } from "./shared";
+import { NextOnToday } from "./NextOnToday";
 
 interface Item {
   id: string;
@@ -42,11 +43,16 @@ export function RecallQueue() {
   const [error, setError] = useState<string | null>(null);
   const clock = useStopwatch(!!active && !result);
 
+  const load = useCallback(
+    () =>
+      api<{ items: Item[] }>("/api/training/recall")
+        .then((d) => setItems(d.items))
+        .catch((e) => setError(e.message)),
+    []
+  );
   useEffect(() => {
-    api<{ items: Item[] }>("/api/training/recall")
-      .then((d) => setItems(d.items))
-      .catch((e) => setError(e.message));
-  }, []);
+    void load();
+  }, [load]);
 
   async function submit() {
     if (!active) return;
@@ -71,6 +77,11 @@ export function RecallQueue() {
     setActive(null);
     setAnswer("");
     setResult(null);
+    // The list comes 20 at a time, so check for more before calling it empty.
+    if (!items?.length) {
+      setItems(null);
+      void load();
+    }
   }
 
   return (
@@ -92,6 +103,7 @@ export function RecallQueue() {
               </p>
             </Panel>
           )}
+          {items?.length === 0 && <NextOnToday />}
           {items?.map((it) => (
             <button
               key={it.id}
@@ -160,7 +172,7 @@ export function RecallQueue() {
             <p className="text-sm font-medium mb-2">Original text</p>
             <p className="text-sm leading-7 text-muted-foreground whitespace-pre-line">{result.sourceText}</p>
           </Panel>
-          <PrimaryButton onClick={close}>Next item</PrimaryButton>
+          <PrimaryButton onClick={close}>{items?.length ? "Next item" : "Done"}</PrimaryButton>
         </div>
       )}
     </div>

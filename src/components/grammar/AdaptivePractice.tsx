@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, BookOpen, ChevronRight, Flame, Lightbulb, Loader2, Square } from "lucide-react";
 import type { GrammarLesson } from "@/types";
+import { useAnswerPick } from "@/components/quiz/useAnswerPick";
 import { difficultyFor, rankFor, SKILL_BY_ID, type LevelSkillId } from "@/lib/levels/skills";
 
 interface Q {
@@ -72,6 +73,7 @@ export function AdaptivePractice({
 
   const level = score === null ? null : difficultyFor(score);
   const q = queue[pos];
+  const { chosen, choose, check } = useAnswerPick(q, picked !== null, submit);
 
   const fetchMore = useCallback(async () => {
     if (busy.current) return;
@@ -99,7 +101,7 @@ export function AdaptivePractice({
     void fetchMore(); // start the first batch while warm-ups play
   }, [fetchMore]);
 
-  function choose(i: number) {
+  function submit(i: number) {
     if (picked !== null || !q) return;
     setPicked(i);
     const correct = i === q.answer;
@@ -254,10 +256,12 @@ export function AdaptivePractice({
             {q.choices.map((c, i) => {
               let style = "border-border bg-background hover:border-primary/40";
               if (picked !== null && i === q.answer) style = "border-[var(--sage-ink)] bg-card text-[var(--sage-ink)]";
+              else if (chosen === i) style = "border-primary bg-[color-mix(in_oklab,var(--sage)_28%,transparent)] text-primary";
               else if (picked === i) style = "border-[var(--rose-ink)] bg-card text-[var(--rose-ink)]";
               return (
                 <button
                   key={i}
+                  aria-pressed={chosen === i}
                   onClick={() => choose(i)}
                   disabled={picked !== null}
                   className={`w-full text-left px-4 py-3 rounded-xl border reading-sm transition-colors ${style}`}
@@ -267,6 +271,16 @@ export function AdaptivePractice({
               );
             })}
           </div>
+
+          {picked === null && (
+            <button
+              onClick={check}
+              disabled={chosen === null}
+              className="mb-4 w-full bg-primary text-primary-foreground py-2.5 rounded-xl font-medium text-sm hover:bg-primary/90 disabled:opacity-50"
+            >
+              Check
+            </button>
+          )}
 
           {picked === null && q.hint && hintsOn && (
             <div className="text-xs">

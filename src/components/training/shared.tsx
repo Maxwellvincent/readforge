@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { VignetteSpot } from "@/lib/training/guided";
 import type { ErrorTag } from "@/lib/training/skills";
 import { ERROR_TAGS } from "@/lib/training/skills";
+import { BackLink } from "@/components/layout/BackLink";
 
 export async function api<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -74,13 +74,12 @@ export function PageHeader({
   title: string;
   subtitle?: string;
   icon?: React.ReactNode;
+  /** Where Back goes when this page was opened directly. */
   back?: string;
 }) {
   return (
     <div className="mb-6">
-      <Link href={back} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-3">
-        <ArrowLeft className="w-4 h-4" /> Back
-      </Link>
+      <BackLink fallback={back} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-3" />
       <div className="flex items-center gap-2">
         {icon}
         <h1 className="text-2xl font-bold">{title}</h1>

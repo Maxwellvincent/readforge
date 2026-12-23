@@ -21,14 +21,20 @@ import {
 } from "@/lib/levels/skills";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { SKILL_MODULES } from "@/lib/levels/cambridge";
 import { GrowthProjection } from "./GrowthProjection";
+import { useAnswerPick } from "@/components/quiz/useAnswerPick";
+import { NextOnToday, useFromToday } from "./NextOnToday";
 import { api, ErrorBox, GhostButton, PageHeader, Panel, PrimaryButton } from "./shared";
 
 type History = HistoryDay[];
-type View = { kind: "home" } | { kind: "practice"; skill: LevelSkillId } | { kind: "placement"; area: AreaId };
+type View = { kind: "home" } | { kind: "practice"; skill: LevelSkillId; direct?: boolean } | { kind: "placement"; area: AreaId };
 
 export function LevelUp() {
+  const router = useRouter();
+  const fromToday = useFromToday();
+  const [justPlaced, setJustPlaced] = useState(false);
   const [states, setStates] = useState<Record<string, SkillState> | null>(null);
   const [history, setHistory] = useState<History>([]);
   const [toLearn, setToLearn] = useState<ToLearn[]>([]);
@@ -63,9 +69,13 @@ export function LevelUp() {
     const params = new URLSearchParams(window.location.search);
     const skill = params.get("practice") as LevelSkillId | null;
     const area = params.get("place") as AreaId | null;
-    if (skill && SKILL_BY_ID[skill]) setView({ kind: "practice", skill }); // eslint-disable-line react-hooks/set-state-in-effect
+    if (skill && SKILL_BY_ID[skill]) setView({ kind: "practice", skill, direct: true }); // eslint-disable-line react-hooks/set-state-in-effect
     else if (area && AREAS.some((a) => a.id === area)) setView({ kind: "placement", area });
-    if (skill || area) window.history.replaceState(null, "", window.location.pathname);
+    if (skill || area) {
+      params.delete("practice");
+      params.delete("place");
+      window.history.replaceState(null, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
+    }
   }, [states]);
 
   const home = () => {
@@ -73,8 +83,30 @@ export function LevelUp() {
     load();
   };
 
-  if (view.kind === "practice") return <Practice skill={view.skill} start={states?.[view.skill]} onExit={home} />;
-  if (view.kind === "placement") return <Placement area={view.area} onDone={home} />;
+  if (view.kind === "practice") {
+    // Opened straight from today's list: leaving goes back there, not to a page you never saw.
+    const toList = fromToday && !!view.direct;
+    return (
+      <Practice
+        skill={view.skill}
+        start={states?.[view.skill]}
+        exitLabel={toList ? "Back to today's list" : "Level Up"}
+        onExit={toList ? () => router.push("/dashboard") : home}
+      />
+    );
+  }
+  if (view.kind === "placement") {
+    return (
+      <Placement
+        area={view.area}
+        onExit={home}
+        onDone={() => {
+          setJustPlaced(true);
+          home();
+        }}
+      />
+    );
+  }
 
   const started = states ? Object.values(states).filter((s) => s.placed || s.answered > 0) : [];
   const overall = started.length ? Math.round(started.reduce((a, s) => a + s.score, 0) / started.length) : 0;
@@ -92,6 +124,7 @@ export function LevelUp() {
         icon={<TrendingUp className="w-6 h-6 text-orange-400" />}
       />
       <ErrorBox message={error} />
+      {justPlaced && <NextOnToday current="level" className="mb-6" />}
 
       {rescored && (
         <Panel className="mb-6">
@@ -547,8 +580,10 @@ function QuestionCard({
 }: {
   q: LevelQuestion;
   picked: number | null;
+  /** Called when you check your answer, not when you first tap one. */
   onPick: (i: number) => void;
 }) {
+  const { chosen, choose, check } = useAnswerPick(q, picked !== null, onPick);
   return (
     <div className="space-y-4">
       {q.passage && (
@@ -571,10 +606,11 @@ function QuestionCard({
           <button
             key={i}
             disabled={picked !== null}
-            onClick={() => onPick(i)}
+            aria-pressed={chosen === i}
+            onClick={() => choose(i)}
             className={cn(
               "w-full text-left rounded-xl border px-4 py-3 reading-sm transition-colors",
-              picked === null && "border-border hover:bg-accent",
+              picked === null && (chosen === i ? "border-primary bg-primary/10" : "border-border hover:bg-accent"),
               picked !== null && i === q.answer && "border-emerald-500 bg-emerald-500/10",
               picked !== null && i === picked && i !== q.answer && "border-red-500 bg-red-500/10",
               picked !== null && i !== q.answer && i !== picked && "border-border opacity-60"
@@ -585,6 +621,11 @@ function QuestionCard({
           </button>
         ))}
       </div>
+      {picked === null && (
+        <PrimaryButton disabled={chosen === null} onClick={check}>
+          Check
+        </PrimaryButton>
+      )}
       {picked !== null && (
         <div className="text-sm text-muted-foreground space-y-1">
           {q.test && (
@@ -601,7 +642,10 @@ function QuestionCard({
 
 // ── Practice: unlimited questions at your level ──
 
-function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: SkillState; onExit: () => void }) {
+/** Practice never ends by itself, so after this many answers it offers the next task on today's list. */
+const ENOUGH_FOR_TODAY = 5;
+
+function Practice({ skill, start, exitLabel, onExit }: { skill: LevelSkillId; start?: SkillState; exitLabel: string; onExit: () => void }) {
   const def = SKILL_BY_ID[skill];
   const [score, setScore] = useState(start?.score ?? 0);
   const [delta, setDelta] = useState<number | null>(null);
@@ -661,7 +705,7 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
         if (state?.skill === skill) setScore(state.score);
         return;
       }
-      const st = await api<SkillState>("/api/levels", { action: "answer", skill, correct, stem: q.question });
+      const st = await api<SkillState>("/api/levels", { action: "answer", skill, correct, stem: q.question, practice: true });
       setScore(st.score);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't save your answer");
@@ -705,7 +749,7 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
         }}
         className="text-sm text-muted-foreground hover:text-foreground mb-3"
       >
-        ← Level Up
+        ← {exitLabel}
       </button>
       <div className="flex items-end justify-between mb-2">
         <div>
@@ -792,6 +836,7 @@ function Practice({ skill, start, onExit }: { skill: LevelSkillId; start?: Skill
           </>
         )}
       </Panel>
+      {session.answered >= ENOUGH_FOR_TODAY && <NextOnToday current="level" onLeave={() => void commit()} className="mt-4" />}
     </div>
   );
 }
@@ -804,7 +849,7 @@ interface PlacementSet {
   hard: LevelQuestion;
 }
 
-function Placement({ area, onDone }: { area: AreaId; onDone: () => void }) {
+function Placement({ area, onExit, onDone }: { area: AreaId; onExit: () => void; onDone: () => void }) {
   const [sets, setSets] = useState<PlacementSet[] | null>(null);
   const [i, setI] = useState(0);
   const [picked, setPicked] = useState<number | null>(null);
@@ -882,7 +927,7 @@ function Placement({ area, onDone }: { area: AreaId; onDone: () => void }) {
 
   return (
     <div className="p-8 max-w-3xl mx-auto">
-      <button onClick={onDone} className="text-sm text-muted-foreground hover:text-foreground mb-3">
+      <button onClick={onExit} className="text-sm text-muted-foreground hover:text-foreground mb-3">
         ← Level Up
       </button>
       <h1 className="text-2xl font-bold">Placement: {label}</h1>

@@ -7,6 +7,7 @@ import type { GrammarLesson, GrammarDrill } from "@/types";
 import Link from "next/link";
 import { cambridgeSkill } from "@/lib/levels/cambridge";
 import { SKILL_BY_ID } from "@/lib/levels/skills";
+import { useAnswerPick } from "@/components/quiz/useAnswerPick";
 import { AdaptivePractice } from "./AdaptivePractice";
 
 const postJSON = (url: string, body: unknown) =>
@@ -373,6 +374,8 @@ function DrillView({
   onNext: () => void;
 }) {
   const isCorrect = selected === drill.correctAnswer;
+  const choices = drill.choices ?? [];
+  const { chosen, choose, check } = useAnswerPick(drill, showAnswer, (i) => onAnswer(choices[i]));
 
   return (
     <div className="bg-card border border-border rounded-[10px] p-6">
@@ -395,8 +398,8 @@ function DrillView({
 
       {drill.choices && (
         <div className="space-y-2 mb-5">
-          {drill.choices.map((choice) => {
-            const isSelected = selected === choice;
+          {drill.choices.map((choice, i) => {
+            const isSelected = showAnswer ? selected === choice : chosen === i;
             const isAnswer = choice === drill.correctAnswer;
             let style = "border-border text-foreground bg-background hover:border-primary/40";
             if (showAnswer && isAnswer)
@@ -408,7 +411,8 @@ function DrillView({
             return (
               <button
                 key={choice}
-                onClick={() => onAnswer(choice)}
+                aria-pressed={chosen === i}
+                onClick={() => choose(i)}
                 disabled={showAnswer}
                 className={`w-full text-left px-4 py-3 rounded-xl border text-sm transition-colors ${style}`}
               >
@@ -417,6 +421,16 @@ function DrillView({
             );
           })}
         </div>
+      )}
+
+      {!showAnswer && choices.length > 0 && (
+        <button
+          onClick={check}
+          disabled={chosen === null}
+          className="w-full bg-primary text-primary-foreground py-2.5 rounded-xl font-medium text-sm hover:bg-primary/90 disabled:opacity-50"
+        >
+          Check
+        </button>
       )}
 
       {showAnswer && (
