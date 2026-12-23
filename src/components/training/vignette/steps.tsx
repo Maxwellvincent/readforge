@@ -256,7 +256,7 @@ export function AnswerStep({
                   onLock();
                 }}
                 className={cn(
-                  "flex flex-1 min-w-0 items-start gap-2.5 text-left px-3 py-2 rounded-lg border text-sm transition-colors",
+                  "flex flex-1 min-w-32 items-start gap-2.5 text-left px-3 py-2 rounded-lg border text-sm transition-colors",
                   mine ? "border-primary bg-primary/10 ring-1 ring-primary font-medium" : "border-border",
                   !locked && !mine && "hover:border-foreground/40",
                   out && "text-muted-foreground opacity-60"
