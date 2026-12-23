@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useEffectEvent, useRef } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -15,7 +15,12 @@ import type { Article, ArticleSection, KeyClauseAnalysis, CARSQuestion } from "@
 import { RSVPModal } from "./RSVPModal";
 import { SectionBody, SectionTabs } from "./ArticleSections";
 import { sectionText } from "@/lib/articleSections";
-import { SteppedQuiz, fromCars } from "@/components/quiz/SteppedQuiz";
+import { BookmarkButton } from "./BookmarkButton";
+import { ReviewCoach } from "./ReviewCoach";
+import { useReviewProgress, type SectionQuiz } from "./useReviewProgress";
+import { focusSections } from "@/lib/reviewFocus";
+import type { ReviewQuestion } from "@/lib/statpearlsAi";
+import { SKIPPED, SteppedQuiz, fromCars } from "@/components/quiz/SteppedQuiz";
 import { detectRhetoricalCues, isKeySentence } from "@/lib/cambridge/rhetorical-cues";
 import {
   analyzeKeyClause,
@@ -36,6 +41,8 @@ const CUE_COLORS: Record<string, string> = {
   enumeration: "cue-enumeration",
   addition: "cue-addition",
 };
+
+const TO_LEARN_SKILL: Record<string, string> = { "main-idea": "main_idea", detail: "details", inference: "inference" };
 
 const CUE_LEGEND = [
   { type: "contrast", label: "Contrast", color: "cue-contrast" },
@@ -59,6 +66,23 @@ export function ArticleReader({ article: opened }: Props) {
   const [questions, setQuestions] = useState<CARSQuestion[]>([]);
   const [quizResult, setQuizResult] = useState<{ score: number; correct: number; total: number; leveled: number | null } | null>(null);
   const [loadingQuiz, setLoadingQuiz] = useState(false);
+  const [reviewQuestions, setReviewQuestions] = useState<ReviewQuestion[]>([]);
+  const [quizSections, setQuizSections] = useState<SectionQuiz>({});
+  const [quizError, setQuizError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  // What's been read in this review. Coming back opens the next section you haven't read.
+  const titles = sections.map((s) => s.title);
+  const progress = useReviewProgress(statPearl, sections.length > 0, (read, stage) => {
+    if (!read.length) return;
+    const left = [...focusSections(titles, stage), ...titles].find((t) => !read.includes(t));
+    if (left) setSectionIndex((i) => (i === 0 ? titles.indexOf(left) : i));
+  });
+  const focus = focusSections(titles, progress.stage);
+  const isRead = !!section && progress.read.includes(section.title);
+  // After this section: the next unread focus section, otherwise simply the next one.
+  const nextFocus = section ? titles.slice(sectionIndex + 1).find((t) => focus.includes(t) && !progress.read.includes(t)) : undefined;
+  const nextTitle = nextFocus ?? titles[sectionIndex + 1];
   const [expandedCue, setExpandedCue] = useState<string | null>(null);
   const startTime = useRef(Date.now());
 
@@ -115,6 +139,28 @@ export function ArticleReader({ article: opened }: Props) {
   // One section at a time: quizzes and speed reading then cover what's on screen.
   const displayContent = section ? sectionText(section) : fullText ?? rssContent;
 
+  // Reaching the end of a section counts as reading it, but only after enough
+  // time on screen to have read it (500 words a minute), so skimming past doesn't.
+  const sectionTitle = section?.title;
+  const sectionWords = section ? displayContent.split(/\s+/).filter(Boolean).length : 0;
+  const markRead = useEffectEvent((title: string) => progress.mark(title, true));
+  const watched = useRef(new Set<string>());
+  useEffect(() => {
+    if (!statPearl || !sectionTitle || isRead || quizMode || rsvpOpen || watched.current.has(sectionTitle)) return;
+    const need = Math.max(5, (sectionWords / 500) * 60);
+    let seconds = 0;
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      seconds++;
+      const end = document.getElementById("section-end");
+      if (seconds < need || !end || end.getBoundingClientRect().top > window.innerHeight) return;
+      clearInterval(timer);
+      watched.current.add(sectionTitle);
+      markRead(sectionTitle);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [statPearl, sectionTitle, sectionWords, isRead, quizMode, rsvpOpen]);
+
   // Reading log: one "open" entry per visit, once we know the word count.
   const logged = useRef(false);
   useEffect(() => {
@@ -141,6 +187,26 @@ export function ArticleReader({ article: opened }: Props) {
     setQuizMode(true);
     setQuizResult(null);
     setQuestions([]);
+    setReviewQuestions([]);
+    setQuizError(null);
+    if (statPearl && sections.length) {
+      try {
+        if (!progress.read.length) throw new Error("Finish a section first. The quiz only covers what you've read.");
+        const res = await fetch("/api/statpearls/coach", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: statPearl, action: "quiz", sections: progress.read }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error ?? "Couldn't make the quiz. Try again.");
+        setReviewQuestions(data.questions ?? []);
+      } catch (err) {
+        setQuizError(err instanceof Error ? err.message : "Couldn't make the quiz. Try again.");
+      } finally {
+        setLoadingQuiz(false);
+      }
+      return;
+    }
     try {
       const res = await fetch("/api/questions", {
         method: "POST",
@@ -159,11 +225,42 @@ export function ArticleReader({ article: opened }: Props) {
     }
   }
 
-  const stepQuestions = fromCars(questions);
+  const stepQuestions = reviewQuestions.length ? reviewQuestions : fromCars(questions);
+
+  /** Results for each section, and topics you haven't been taught go to your "to learn" list. */
+  function finishReviewQuiz(picked: number[]) {
+    const bySection: SectionQuiz = {};
+    reviewQuestions.forEach((q, i) => {
+      if (picked[i] === SKIPPED) {
+        fetch("/api/levels", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "to-learn",
+            skill: TO_LEARN_SKILL[q.type] ?? "details",
+            question: q.question,
+            passage: article.title,
+            answer: q.options[q.correctIndex],
+          }),
+        }).then((r) => { if (!r.ok) throw new Error(); }).catch(() => setSaveError("Couldn't add a skipped topic to your to-learn list."));
+        return;
+      }
+      const s = (bySection[q.section] ??= { correct: 0, total: 0 });
+      s.total++;
+      if (picked[i] === q.correctIndex) s.correct++;
+    });
+    setQuizSections(bySection);
+    if (Object.keys(bySection).length) progress.saveQuiz(bySection);
+  }
 
   async function submitQuiz(picked: number[], score: number) {
     const correct = picked.filter((a, i) => a === stepQuestions[i].correctIndex).length;
-    setQuizResult({ score, correct, total: stepQuestions.length, leveled: null });
+    const answered = stepQuestions.map((q, i) => ({ q, pick: picked[i] })).filter((a) => a.pick !== SKIPPED);
+    const total = answered.length;
+    if (reviewQuestions.length) finishReviewQuiz(picked);
+    if (!total) return;
+    setQuizResult({ score, correct, total, leveled: null });
+    const quizText = reviewQuestions.length ? sections.filter((s) => progress.read.includes(s.title)).map(sectionText).join(" ") : displayContent;
     try {
       const res = await fetch("/api/reading/log", {
         method: "POST",
@@ -173,17 +270,17 @@ export function ArticleReader({ article: opened }: Props) {
           title: article.title,
           url: article.source_url,
           articleId: article.id,
-          words: displayContent.split(/\s+/).filter(Boolean).length,
+          words: quizText.split(/\s+/).filter(Boolean).length,
           correct,
-          total: stepQuestions.length,
+          total,
           score,
-          answers: stepQuestions.map((q, i) => ({ type: q.type, question: q.question, correct: picked[i] === q.correctIndex })),
+          answers: answered.map(({ q, pick }) => ({ type: q.type, question: q.question, correct: pick === q.correctIndex })),
         }),
       });
       const d = await res.json().catch(() => ({}));
-      setQuizResult({ score, correct, total: stepQuestions.length, leveled: res.ok ? (d.leveled ?? 0) : -1 });
+      setQuizResult({ score, correct, total, leveled: res.ok ? (d.leveled ?? 0) : -1 });
     } catch {
-      setQuizResult({ score, correct, total: stepQuestions.length, leveled: -1 });
+      setQuizResult({ score, correct, total, leveled: -1 });
     }
   }
 
@@ -272,7 +369,7 @@ export function ArticleReader({ article: opened }: Props) {
 
       {/* Top bar */}
       <div className="sticky top-0 z-40 bg-background/95 backdrop-blur-sm border-b border-border">
-        <div className="max-w-4xl mx-auto px-6 h-14 flex items-center gap-4">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 min-h-14 py-2 flex flex-wrap items-center gap-2 sm:gap-4">
           <Link
             href="/library"
             className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
@@ -284,6 +381,7 @@ export function ArticleReader({ article: opened }: Props) {
           <span className="text-xs text-muted-foreground">
             ~{readTime} min read
           </span>
+          <BookmarkButton article={article} onError={setSaveError} />
           <button
             onClick={() => setCambridgeMode(!cambridgeMode)}
             className={`flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-lg border transition-colors ${
@@ -327,6 +425,9 @@ export function ArticleReader({ article: opened }: Props) {
       </div>
 
       <div className="max-w-3xl mx-auto px-6 py-10">
+        {(saveError || progress.error) && (
+          <p role="alert" className="mb-6 text-sm text-destructive">{saveError ?? progress.error}</p>
+        )}
         {/* Article meta */}
         <div className="mb-8">
           <div className="flex flex-wrap items-center gap-2 mb-4">
@@ -378,7 +479,19 @@ export function ArticleReader({ article: opened }: Props) {
           )}
         </div>
 
-        {sections.length > 0 && <SectionTabs sections={sections} active={sectionIndex} onPick={openSection} />}
+        {statPearl && sections.length > 0 && !quizMode && (
+          <ReviewCoach
+            id={statPearl}
+            stage={progress.stage}
+            onStage={progress.setStage}
+            focus={focus}
+            read={progress.read}
+            onOpen={(t) => openSection(titles.indexOf(t))}
+          />
+        )}
+        {sections.length > 0 && (
+          <SectionTabs sections={sections} active={sectionIndex} read={progress.read} focus={focus} onPick={openSection} />
+        )}
 
         {/* Cambridge Mode Legend */}
         {cambridgeMode && (
@@ -514,8 +627,15 @@ export function ArticleReader({ article: opened }: Props) {
               <SectionBody
                 section={section}
                 renderParagraph={renderParagraph}
-                next={sections[sectionIndex + 1]?.title}
-                onNext={() => openSection(sectionIndex + 1)}
+                isRead={isRead}
+                onRead={(r) => { watched.current.add(section.title); progress.mark(section.title, r); }}
+                next={nextTitle}
+                nextLabel={nextFocus ? `Next for ${progress.stage === "Resident" ? "residency" : progress.stage}` : "Next"}
+                onNext={() => {
+                  if (!isRead) progress.mark(section.title, true);
+                  openSection(titles.indexOf(nextTitle));
+                }}
+                onQuiz={progress.read.length ? generateQuiz : undefined}
               />
             ) : (
               paragraphs.map((para, i) => renderParagraph(para, i))
@@ -542,15 +662,32 @@ export function ArticleReader({ article: opened }: Props) {
             {loadingQuiz ? (
               <div className="text-center py-16 text-muted-foreground">
                 <Brain className="w-8 h-8 mx-auto mb-3 animate-pulse text-primary" />
-                <p>Claude is generating your comprehension questions...</p>
+                <p>{statPearl ? "Writing questions on the sections you've read..." : "Writing your comprehension questions..."}</p>
               </div>
             ) : (
               <div className="space-y-6">
                 {stepQuestions.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">Couldn&apos;t make questions for this article. Try Quiz Me again.</p>
+                  <p className="text-sm text-muted-foreground">{quizError ?? "Couldn't make questions for this article. Try Quiz Me again."}</p>
                 ) : (
                   <div className="bg-card border border-border rounded-[10px] p-5">
-                    <SteppedQuiz key={stepQuestions[0].question} questions={stepQuestions} onSubmit={submitQuiz} />
+                    <SteppedQuiz key={stepQuestions[0].question} questions={stepQuestions} onSubmit={submitQuiz} allowSkip={reviewQuestions.length > 0} />
+                  </div>
+                )}
+
+                {quizResult && Object.values(quizSections).some((s) => s.correct < s.total) && reviewQuestions.length > 0 && (
+                  <div className="bg-card border border-border rounded-[10px] p-5">
+                    <h3 className="text-sm font-semibold mb-3">Worth rereading</h3>
+                    <div className="flex flex-wrap gap-2">
+                      {Object.entries(quizSections).filter(([, s]) => s.correct < s.total).map(([t, s]) => (
+                        <button
+                          key={t}
+                          onClick={() => openSection(titles.indexOf(t))}
+                          className="text-xs px-3 py-1.5 rounded-full border border-border text-primary hover:border-primary/40"
+                        >
+                          {t} · {s.correct} of {s.total} right
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
 
@@ -580,7 +717,7 @@ export function ArticleReader({ article: opened }: Props) {
                         <> <Link href="/train/levels" className="text-primary hover:underline">See Level Up →</Link></>
                       )}
                     </p>
-                    {quizResult.score < 70 && (
+                    {quizResult.score < 70 && !statPearl && (
                       <p className="text-sm text-muted-foreground mt-3">
                         Re-read the article in Cambridge Mode to identify key
                         sentences and rhetorical cues.

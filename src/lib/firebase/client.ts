@@ -46,5 +46,8 @@ export function getFirebaseAuth(): Auth {
 }
 
 export function getDb(): Firestore {
+  // Firestore sends requests signed out, and the rules refuse them, unless Auth
+  // has been started on this page first.
+  getFirebaseAuth();
   return getFirestore(getFirebaseApp());
 }

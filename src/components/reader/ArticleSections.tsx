@@ -1,13 +1,15 @@
 "use client";
 
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Check } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ArticleSection } from "@/types";
 
 /** Section picker for structured articles, so a long review isn't one endless scroll. */
-export function SectionTabs({ sections, active, onPick }: {
+export function SectionTabs({ sections, active, read, focus, onPick }: {
   sections: ArticleSection[];
   active: number;
+  read: string[];
+  focus: string[];
   onPick: (i: number) => void;
 }) {
   return (
@@ -23,6 +25,11 @@ export function SectionTabs({ sections, active, onPick }: {
               : "border-border text-muted-foreground hover:border-primary/40 hover:text-primary"
           }`}
         >
+          {read.includes(s.title) ? (
+            <Check aria-label="Read" className="inline w-3 h-3 mr-1 text-[var(--sage-ink)]" />
+          ) : focus.includes(s.title) ? (
+            <span aria-label="Focus section" className="mr-1 text-[var(--sand-ink)]">★</span>
+          ) : null}
           {s.title}
         </button>
       ))}
@@ -30,11 +37,15 @@ export function SectionTabs({ sections, active, onPick }: {
   );
 }
 
-export function SectionBody({ section, renderParagraph, next, onNext }: {
+export function SectionBody({ section, renderParagraph, isRead, onRead, next, nextLabel, onNext, onQuiz }: {
   section: ArticleSection;
   renderParagraph: (text: string, index: number) => ReactNode;
+  isRead: boolean;
+  onRead: (read: boolean) => void;
   next?: string;
+  nextLabel: string;
   onNext: () => void;
+  onQuiz?: () => void;
 }) {
   return (
     <>
@@ -69,14 +80,26 @@ export function SectionBody({ section, renderParagraph, next, onNext }: {
         }
         return renderParagraph(b.text, i);
       })}
-      {next && (
-        <button
-          onClick={onNext}
-          className="mt-4 inline-flex items-center gap-2 text-sm font-medium text-primary hover:underline"
-        >
-          Next: {next} <ArrowRight className="w-4 h-4" />
+      {/* The reader watches for this line: reaching it, at a readable pace, counts as reading the section. */}
+      <div id="section-end" />
+      <div className="mt-8 pt-5 border-t border-border flex flex-wrap items-center gap-4">
+        {next && (
+          <button
+            onClick={onNext}
+            className="inline-flex items-center gap-2 text-sm font-medium bg-primary text-primary-foreground rounded-lg px-4 py-2 hover:bg-primary/90"
+          >
+            {isRead ? "" : "Done. "}{nextLabel}: {next} <ArrowRight className="w-4 h-4" />
+          </button>
+        )}
+        {onQuiz && (
+          <button onClick={onQuiz} className="text-sm font-medium text-primary hover:underline">
+            Quiz me on what I&apos;ve read
+          </button>
+        )}
+        <button onClick={() => onRead(!isRead)} className="text-xs text-muted-foreground hover:text-foreground">
+          {isRead ? "✓ Read. Mark as unread" : "Mark as read"}
         </button>
-      )}
+      </div>
     </>
   );
 }

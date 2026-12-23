@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Bookmark, BookmarkCheck, Loader2, Search, Stethoscope } from "lucide-react";
 import { format } from "date-fns";
 import type { Article } from "@/types";
+import type { ReviewSummary } from "@/lib/statpearlsProgress";
+import { USMLE_OUTLINE_URL, USMLE_TOPICS } from "@/lib/usmleTopics";
 
-const STARTERS = ["Pulmonary embolism", "Sepsis", "Aortic dissection", "Stroke", "Diabetic ketoacidosis", "Pneumothorax"];
 const PAGE = 6;
 
 export function StatPearlsTab({ saved, bookmarkedIds, onBookmark, onView }: {
@@ -21,6 +22,20 @@ export function StatPearlsTab({ saved, bookmarkedIds, onBookmark, onView }: {
   const [shown, setShown] = useState(PAGE);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [system, setSystem] = useState(USMLE_TOPICS[0].system);
+  const [recent, setRecent] = useState<ReviewSummary[]>([]);
+  const [toLearn, setToLearn] = useState<string[]>([]);
+  const [view, setView] = useState<"reading" | "saved" | null>(null);
+
+  useEffect(() => {
+    fetch("/api/statpearls/progress")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        setRecent(d?.recent ?? []);
+        setToLearn(d?.topics ?? []);
+      })
+      .catch(() => {});
+  }, []);
 
   async function search(q: string) {
     const term = q.trim();
@@ -50,7 +65,18 @@ export function StatPearlsTab({ saved, bookmarkedIds, onBookmark, onView }: {
     setError("");
   }
 
-  const list = searched ? results : saved;
+  const progress = new Map(recent.map((r) => [r.article.id, r]));
+  const showing = view ?? (saved.length || !recent.length ? "saved" : "reading");
+  const list = searched ? results : showing === "saved" ? saved : recent.map((r) => r.article);
+  const chip = (t: string) => (
+    <button
+      key={t}
+      onClick={() => search(t)}
+      className="text-xs px-3 py-1.5 rounded-full border border-border text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors"
+    >
+      {t}
+    </button>
+  );
 
   return (
     <div>
@@ -75,16 +101,28 @@ export function StatPearlsTab({ saved, bookmarkedIds, onBookmark, onView }: {
         </button>
       </form>
 
-      <div className="flex flex-wrap gap-2 mb-6">
-        {STARTERS.map((s) => (
-          <button
-            key={s}
-            onClick={() => search(s)}
-            className="text-xs px-3 py-1.5 rounded-full border border-border text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors"
+      <div className="mb-6 bg-card border border-border rounded-[10px] p-4 space-y-3">
+        {toLearn.length > 0 && (
+          <div>
+            <p className="text-xs font-semibold mb-2">Topics you marked &ldquo;Haven&apos;t learned this yet&rdquo;</p>
+            <div className="flex flex-wrap gap-2">{toLearn.map(chip)}</div>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="sp-system" className="text-xs font-semibold">Topics by body system</label>
+          <select
+            id="sp-system"
+            value={system}
+            onChange={(e) => setSystem(e.target.value)}
+            className="bg-background border border-border rounded-lg px-2 py-1 text-xs"
           >
-            {s}
-          </button>
-        ))}
+            {USMLE_TOPICS.map((s) => <option key={s.system}>{s.system}</option>)}
+          </select>
+          <a href={USMLE_OUTLINE_URL} target="_blank" rel="noopener noreferrer" className="text-xs text-muted-foreground hover:text-primary">
+            A few from each system in the USMLE outline
+          </a>
+        </div>
+        <div className="flex flex-wrap gap-2">{USMLE_TOPICS.find((s) => s.system === system)?.topics.map(chip)}</div>
       </div>
 
       {error && <p role="alert" className="text-sm text-destructive mb-4">{error}</p>}
@@ -97,11 +135,24 @@ export function StatPearlsTab({ saved, bookmarkedIds, onBookmark, onView }: {
         </div>
       ) : (
         <>
-          {(searched || saved.length > 0) && !error && (
+          {(searched || saved.length > 0 || recent.length > 0) && !error && (
             <div className="flex items-center justify-between mb-4">
-              <h2 className="font-semibold text-sm">
-                {searched ? `Results for “${searched}”` : "Your saved StatPearls"}
-              </h2>
+              {searched ? (
+                <h2 className="font-semibold text-sm">{`Results for “${searched}”`}</h2>
+              ) : (
+                <div className="flex gap-4">
+                  {([["reading", `Opened (${recent.length})`], ["saved", `Saved (${saved.length})`]] as const).map(([v, label]) => (
+                    <button
+                      key={v}
+                      onClick={() => { setView(v); setShown(PAGE); }}
+                      aria-pressed={showing === v}
+                      className={`text-sm ${showing === v ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
               {searched && (
                 <button onClick={clear} className="text-xs text-primary hover:underline">Clear search</button>
               )}
@@ -113,7 +164,7 @@ export function StatPearlsTab({ saved, bookmarkedIds, onBookmark, onView }: {
               <p className="text-sm">
                 {searched
                   ? "No StatPearls article matches that. Try the full name of the condition."
-                  : "Search for a condition, then bookmark the ones you want to keep here."}
+                  : showing === "reading" ? "Articles you open show up here with how much you've read." : "Search for a condition, then bookmark the ones you want to keep here."}
               </p>
             </div>
           ) : (
@@ -134,6 +185,7 @@ export function StatPearlsTab({ saved, bookmarkedIds, onBookmark, onView }: {
                       {a.author && <p className="text-xs text-muted-foreground mb-2 line-clamp-1">{a.author}</p>}
                       <p className="text-xs text-muted-foreground line-clamp-3 mb-3 flex-1">{a.excerpt}</p>
                       <p className="text-xs text-muted-foreground">
+                        {progress.has(a.id) && <span className="text-primary">{progress.get(a.id)!.read} of {progress.get(a.id)!.total} sections read · </span>}
                         {a.archived ? "Archived, no longer updated" : a.published_at ? `Updated ${format(new Date(a.published_at), "MMM yyyy")}` : "StatPearls"}
                       </p>
                     </Link>

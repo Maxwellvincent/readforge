@@ -11,6 +11,9 @@ export interface StepQuestion {
   type?: string;
 }
 
+/** The answer recorded for "Haven't learned this yet". */
+export const SKIPPED = -1;
+
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 
 /**
@@ -22,10 +25,13 @@ export function SteppedQuiz({
   questions,
   onSubmit,
   passMark = 70,
+  allowSkip = false,
 }: {
   questions: StepQuestion[];
   onSubmit: (answers: number[], score: number) => void;
   passMark?: number;
+  /** Offer "Haven't learned this yet": the answer comes back as SKIPPED and isn't scored. */
+  allowSkip?: boolean;
 }) {
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<(number | null)[]>(() => questions.map(() => null));
@@ -38,7 +44,8 @@ export function SteppedQuiz({
   const answeredCount = answers.filter((a) => a !== null).length;
   const allAnswered = answeredCount === questions.length;
   const correct = answers.filter((a, i) => a === questions[i].correctIndex).length;
-  const score = Math.round((correct / questions.length) * 100);
+  const scored = questions.length - answers.filter((a) => a === SKIPPED).length;
+  const score = scored ? Math.round((correct / scored) * 100) : 0;
 
   function choose(oi: number) {
     setAnswers((prev) => prev.map((a, i) => (i === step ? oi : a)));
@@ -56,19 +63,21 @@ export function SteppedQuiz({
         <div className="flex items-center justify-between mb-5">
           <h3 className="font-bold text-lg">Quiz Results</h3>
           <span className={`text-2xl font-bold ${score >= passMark ? "text-[var(--sage-ink)]" : "text-[var(--sand-ink)]"}`}>
-            {correct}/{questions.length} · {score}%
+            {scored ? `${correct}/${scored} · ${score}%` : "Nothing scored"}
           </span>
         </div>
         <div className="space-y-3">
           {questions.map((qq, qi) => {
             const mine = answers[qi];
             const ok = mine === qq.correctIndex;
+            const skipped = mine === SKIPPED;
             return (
               <div key={qi} className="rounded-xl p-4 border border-border bg-card text-sm">
                 <p className="font-medium mb-2">
-                  <span className={ok ? "text-[var(--sage-ink)]" : "text-[var(--rose-ink)]"}>{ok ? "✓" : "✗"}</span> {qq.question}
+                  <span className={ok ? "text-[var(--sage-ink)]" : skipped ? "text-muted-foreground" : "text-[var(--rose-ink)]"}>{ok ? "✓" : skipped ? "–" : "✗"}</span> {qq.question}
                 </p>
-                {!ok && mine !== null && (
+                {skipped && <p className="text-xs text-muted-foreground mb-1">Not learned yet, so not scored.</p>}
+                {!ok && !skipped && mine !== null && (
                   <p className="text-xs text-[var(--rose-ink)] mb-1">You chose: {qq.options[mine]}</p>
                 )}
                 <p className="text-xs text-[var(--sage-ink)]">Correct: {qq.options[qq.correctIndex]}</p>
@@ -133,6 +142,18 @@ export function SteppedQuiz({
           </button>
         ))}
       </div>
+
+      {allowSkip && (
+        <button
+          onClick={() => choose(SKIPPED)}
+          aria-pressed={answers[step] === SKIPPED}
+          className={`mt-3 text-xs px-3 py-1.5 rounded-lg border transition-colors ${
+            answers[step] === SKIPPED ? "border-primary/40 text-primary font-medium" : "border-border text-muted-foreground hover:border-primary/30"
+          }`}
+        >
+          Haven&apos;t learned this yet (won&apos;t count)
+        </button>
+      )}
 
       <div className="flex items-center justify-between mt-6">
         <button
