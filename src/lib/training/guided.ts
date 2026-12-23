@@ -53,6 +53,8 @@ export interface VignetteResult {
   seconds: number;
   times: StepTimes;
   words: number;
+  /** Share of Step 1 examinees the question was written for. */
+  percentRight: number;
   /** null = not measured at this stage. */
   attention: number | null;
   compression: number | null;
@@ -80,7 +82,7 @@ function strong(r: VignetteResult): boolean {
 }
 
 /**
- * Two strong answers in a row take away some help (or, in Exam, make the cases longer).
+ * Two strong answers in a row take away some help (or, in Exam, make the cases harder).
  * Two misses in your last three bring some back. Only answers since the last change count.
  */
 export function nextStep(
@@ -100,10 +102,10 @@ export function nextStep(
       const next = (stage + 1) as Stage;
       return { stage: next, level, note: `Two strong in a row. Next step: ${STAGES[next].name}. ${STAGES[next].blurb}` };
     }
-    if (level < 5) return { stage, level: level + 1, note: `Up to level ${level + 1}: longer cases, more noise.` };
+    if (level < 5) return { stage, level: level + 1, note: `Up to level ${level + 1}: harder cases, closer to the real Step 1 mix.` };
   }
   if (here.slice(-3).filter((r) => !r.correct).length >= 2) {
-    if (stage === 4 && level > 1) return { stage, level: level - 1, note: `Back to level ${level - 1}: shorter cases to steady up.` };
+    if (stage === 4 && level > 1) return { stage, level: level - 1, note: `Back to level ${level - 1}: easier cases to steady up.` };
     if (stage > 1) {
       const prev = (stage - 1) as Stage;
       return { stage: prev, level, note: `Back to ${STAGES[prev].name} for a bit, so the steps stick.` };
@@ -112,7 +114,7 @@ export function nextStep(
   return { stage, level, note: null };
 }
 
-/** Guided cases stay short: at first the steps are the hard part, not the length. */
+/** Guided cases stay easy: at first the steps are the hard part, not the case. */
 export const caseLevel = (stage: Stage, level: number) => (stage <= 2 ? Math.min(level, 2) : level);
 
 /** Which training step took longest, in plain words. */

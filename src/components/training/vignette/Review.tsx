@@ -144,6 +144,9 @@ export function Review({
           )}
         </div>
       )}
+      {v.percentRight > 0 && (
+        <p className="text-sm text-muted-foreground">Written to be about as hard as a Step 1 question {v.percentRight}% of examinees get right.</p>
+      )}
       <p className="text-xs text-muted-foreground">Case and explanations are written by AI. If one disagrees with your lecture, trust the lecture.</p>
     </div>
   );

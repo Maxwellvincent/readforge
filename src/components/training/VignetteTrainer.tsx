@@ -20,6 +20,7 @@ import {
   type VignetteResult,
   type VignetteSpot,
 } from "@/lib/training/guided";
+import { LEVEL_LABEL } from "@/lib/training/step1";
 import { ERROR_TAGS, wordCount, type ErrorTag } from "@/lib/training/skills";
 import { cn } from "@/lib/utils";
 import { api, ChoiceRow, ErrorBox, fmt, GhostButton, PageHeader, Panel, PrimaryButton, TextArea, useTrainingProfile } from "./shared";
@@ -174,7 +175,7 @@ export function VignetteTrainer() {
       level: lvl,
       topic: topic || undefined,
       avoidTopics: recent.map((r) => r.topic),
-      avoidSystems: recent.slice(-5).flatMap((r) => (r.system ? [r.system] : [])),
+      avoidSystems: recent.slice(-3).flatMap((r) => (r.system ? [r.system] : [])),
     });
   }
 
@@ -320,6 +321,7 @@ export function VignetteTrainer() {
       seconds: paceSeconds(clock.times),
       times: clock.times,
       words: wordCount(v!.sentences.join(" ") + " " + v!.leadIn),
+      percentRight: v!.percentRight,
       attention: stage === 2 || stage === 3 ? lineScore(picked, v!.relevant) : null,
       compression: null,
       task: null,
@@ -440,7 +442,11 @@ export function VignetteTrainer() {
             <p className="reading-sm">{STAGES[start.stage].blurb}</p>
             <p className="text-sm text-muted-foreground mt-1">
               Two strong answers in a row move you on. Two misses in three bring some help back.
+              {start.stage === 4 && start.level < 5 && " In Exam, the cases get harder too, up to the real Step 1 mix."}
               {start.stage < 3 && " Nothing here counts toward your scores yet."}
+            </p>
+            <p className="text-sm mt-3">
+              <span className="font-medium">Difficulty {caseLevel(start.stage, start.level)} of 5:</span> {LEVEL_LABEL[caseLevel(start.stage, start.level) - 1]}
             </p>
           </div>
           <ErrorBox message={error} />
@@ -484,7 +490,7 @@ export function VignetteTrainer() {
                     ]}
                   />
                   <ChoiceRow
-                    label="Case length"
+                    label="Difficulty (it still adjusts in Exam)"
                     value={start.level}
                     onChange={(n) => setChosenLevel(clampLevel(n))}
                     options={[1, 2, 3, 4, 5].map((n) => ({ value: n, label: `Level ${n}` }))}
@@ -750,6 +756,14 @@ function WhyThisWay() {
         <li>
           Extra prompts can overload beginners, so the first step asks you nothing until the answer.{" "}
           {link("https://doi.org/10.1007/s10459-018-09870-5", "Klein et al., 2019")}
+        </li>
+        <li>
+          Difficulty 5 copies Step 1&apos;s published make-up: the{" "}
+          {link("https://www.usmle.org/exam-resources/step-1-materials/step-1-content-outline-and-specifications", "official topic shares")}, and how many
+          examinees are projected to get each question right on{" "}
+          {link("https://www.nbme.org/sites/default/files/2022-04/CBSE_Item_Analysis_Report_2022.pdf", "NBME's 195-question basic science exam")} (72% on
+          average, from 37% to 95%). The AI writes to those targets, but nobody has measured how hard its questions turn out. For a true check, use the{" "}
+          {link("https://www.usmle.org/exam-resources/step-1-materials/step-1-sample-test-questions", "free official samples")}.
         </li>
         <li>Reading the question first is common exam advice. We didn&apos;t find a controlled study of it, so treat it as a habit to test for yourself.</li>
       </ul>
