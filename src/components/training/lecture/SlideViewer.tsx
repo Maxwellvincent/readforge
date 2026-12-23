@@ -186,7 +186,7 @@ export function SlideViewer({
           {onToggleLarge && (
             <button onClick={onToggleLarge} className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-muted">
               {large ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              {large ? "Show text" : "Slide only"}
+              {large ? "Show slide text" : "Hide text"}
             </button>
           )}
         </div>

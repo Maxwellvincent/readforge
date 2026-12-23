@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { GraduationCap, Eye, Lightbulb, Upload, CheckCircle2, Zap, Layers, AlertTriangle, Trash2 } from "lucide-react";
+import { GraduationCap, Eye, Lightbulb, Upload, CheckCircle2, Zap, Layers, AlertTriangle, Trash2, Pencil, Check } from "lucide-react";
 import type { AnswerGrade, Ladder, LectureSection, RecallGrade } from "@/lib/training/ai";
 import type { Lecture, LectureSummary } from "@/lib/training/lectures";
 import { sectionForAI } from "@/lib/training/slides";
@@ -74,7 +74,16 @@ export function LectureLadder() {
   // The PDF just uploaded (also kept in this browser for later), and whether the lecture was split slide by slide.
   const [pdfFile, setPdfFile] = useState<Blob | null>(null);
   const [, setSlideCount] = useState<number | null>(null);
-  const [bigSlides, setBigSlides] = useState(false);
+  // Slide text is hidden by default so the slide is the focus; open it when you need it. Remembered.
+  const [bigSlides, setBigSlides] = useState(true);
+  useEffect(() => {
+    if (localStorage.getItem("readforge:lecture-show-text") === "1") setBigSlides(false); // eslint-disable-line react-hooks/set-state-in-effect
+  }, []);
+  const toggleText = () =>
+    setBigSlides((b) => {
+      localStorage.setItem("readforge:lecture-show-text", b ? "1" : "0");
+      return !b;
+    });
   // Which slide of the section is showing, and which ones you've looked at (all of them before answering).
   const [slideAt, setSlideAt] = useState(0);
   const [seenSlides, setSeenSlides] = useState<Set<number>>(new Set([0]));
@@ -395,6 +404,13 @@ export function LectureLadder() {
 
       {(phase === "sections" || phase === "done") && (
         <div className="space-y-3">
+          <LectureTitle
+            title={lectureTitle}
+            onSave={(t) => {
+              setLectureTitle(t);
+              if (lectureId) void api("/api/training/lectures", { action: "rename", id: lectureId, title: t }).catch(() => {});
+            }}
+          />
           {phase === "done" && (
             <Panel className="border-emerald-500/30">
               <p className="font-semibold flex items-center gap-2">
@@ -547,7 +563,7 @@ export function LectureLadder() {
                 slides={section.slides!}
                 visual={section.visual}
                 large={bigSlides}
-                onToggleLarge={() => setBigSlides((b) => !b)}
+                onToggleLarge={toggleText}
                 index={slideAt}
                 onIndex={goSlide}
                 seen={seenSlides}
@@ -683,7 +699,10 @@ export function LectureLadder() {
                       onIndex={goSlide}
                       seen={seenSlides}
                     />
-                    <LectureText text={slidePart(slideAt)} className="text-sm leading-7" />
+                    <details className="text-sm">
+                      <summary className="cursor-pointer text-muted-foreground">Text from this slide</summary>
+                      <LectureText text={slidePart(slideAt)} className="mt-2 text-sm leading-7" />
+                    </details>
                   </Panel>
                 ) : (
                   <Panel className="text-sm text-muted-foreground">
@@ -696,6 +715,51 @@ export function LectureLadder() {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** A lecture's name with a pencil to rename it. */
+function LectureTitle({ title, onSave, compact }: { title: string; onSave: (t: string) => void; compact?: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(title);
+  const save = () => {
+    const t = draft.trim();
+    if (t && t !== title) onSave(t);
+    setEditing(false);
+  };
+  if (editing)
+    return (
+      <div className="flex items-center gap-2">
+        <input
+          autoFocus
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save();
+            if (e.key === "Escape") setEditing(false);
+          }}
+          className={cn("flex-1 min-w-0 rounded-lg border border-border bg-background px-2 py-1", compact ? "text-sm" : "text-lg font-semibold")}
+        />
+        <button onClick={save} aria-label="Save name" className="p-1.5 rounded-lg hover:bg-muted">
+          <Check className="w-4 h-4 text-emerald-500" />
+        </button>
+      </div>
+    );
+  return (
+    <div className="flex items-center gap-1.5 min-w-0">
+      <p className={cn("truncate", compact ? "font-medium" : "text-lg font-semibold")}>{title || "Lecture"}</p>
+      <button
+        onClick={() => {
+          setDraft(title);
+          setEditing(true);
+        }}
+        aria-label="Rename lecture"
+        title="Rename"
+        className="p-1 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground shrink-0"
+      >
+        <Pencil className="w-3.5 h-3.5" />
+      </button>
     </div>
   );
 }
@@ -780,7 +844,14 @@ function SavedLectures({ onOpen }: { onOpen: (id: string) => void }) {
         {slice.map((l) => (
           <div key={l.id} className="flex items-center gap-3 py-2.5">
             <div className="min-w-0 flex-1">
-              <p className="font-medium truncate">{l.title}</p>
+              <LectureTitle
+                compact
+                title={l.title}
+                onSave={(t) => {
+                  setLectures((ls) => (ls ?? []).map((x) => (x.id === l.id ? { ...x, title: t } : x)));
+                  void api("/api/training/lectures", { action: "rename", id: l.id, title: t }).catch(() => {});
+                }}
+              />
               <div className="flex items-center gap-2 mt-1">
                 <div className="h-1.5 w-28 rounded-full bg-muted overflow-hidden">
                   <div className="h-full bg-sky-500" style={{ width: `${Math.round((l.done.length / Math.max(1, l.sectionCount)) * 100)}%` }} />
