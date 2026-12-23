@@ -10,6 +10,7 @@ import { Timestamp } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
 import { readSpot, type VignetteSpot } from "./guided";
 import { nextCheck, toStage, type RecallStage } from "./recallSchedule";
+import { ruleFor } from "./recap";
 import type { AttemptRow } from "./stats";
 
 function userRef(uid: string) {
@@ -36,6 +37,7 @@ function toAttempt(d: FirebaseFirestore.DocumentData): AttemptRow {
     seconds: d.seconds ?? null,
     words: d.words ?? null,
     error_tags: d.errorTags ?? [],
+    rule: d.rule ?? 1,
     created_at: iso(d.createdAt) ?? new Date(0).toISOString(),
   };
 }
@@ -138,6 +140,7 @@ function attemptDoc(
     seconds: a.seconds ?? null,
     words: a.words ?? null,
     errorTags: a.error_tags ?? [],
+    rule: ruleFor(a.skill),
     createdAt: Timestamp.now(),
   };
 }

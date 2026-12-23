@@ -4,6 +4,7 @@ import { relabelExplanation } from "@/lib/levels/normalize";
 import { jumpsAhead, REASONING_RULES, trimJumps } from "./reasoning";
 import { difficultyRules, drawSystem, drawTarget, drawTask } from "./step1";
 import type { DiagnosticPassage, IdeaUnit } from "./passages";
+import { knownIds, recapUnits, scoreRecap, type RecapRow, type RecapUnit, type UnitStatus } from "./recap";
 import type { ErrorTag, SkillId } from "./skills";
 
 
@@ -34,9 +35,7 @@ export async function askJSON<T>(prompt: string, maxTokens = 2048): Promise<T> {
   );
 }
 
-// ── Recall grading (free recall, cued recall, reconstruction, 24h) ──
-
-export type UnitStatus = "hit" | "partial" | "miss" | "wrong";
+// ── Recall grading for the Scouter (free recall, cued recall) ──
 
 export interface RecallGrade {
   units: { id: string; status: UnitStatus; note: string }[];
@@ -54,7 +53,7 @@ export async function gradeRecall(args: {
   ideaUnits: IdeaUnit[];
   chains?: string[];
   answer: string;
-  kind: "free" | "cued" | "reconstruction" | "delayed";
+  kind: "free" | "cued";
 }): Promise<RecallGrade> {
   const prompt = `Grade this ${args.kind} recall of a passage against its idea units.
 
@@ -88,6 +87,80 @@ Return:
   );
   const score = Math.round((pts / Math.max(1, args.ideaUnits.length)) * 100);
   return { ...g, score, errorTags: dedupeTags(g.errorTags) };
+}
+
+// ── Lecture recaps and memory checks: big ideas are scored, small facts only listed (see recap.ts) ──
+
+export interface RecapGrade {
+  rows: RecapRow[];
+  /** How the pieces fit together; null when there is only one big idea. */
+  connection: { status: UnitStatus; note: string } | null;
+  score: number; // 0–100, big ideas and their connection only
+  /** Things actually said wrong, never things left out. */
+  mixups: string[];
+  errorTags: ErrorTag[];
+  feedback: string;
+}
+
+export async function gradeRecap(args: {
+  sourceText: string;
+  ideaUnits: unknown;
+  answer: string;
+  /** Earlier answers in this section, written from memory without help. */
+  earlier?: unknown;
+  /** Ids of ideas those answers already got right. */
+  covered?: unknown;
+}): Promise<RecapGrade> {
+  const units = recapUnits(args.ideaUnits);
+  if (!units.length) throw new Error("This section has no ideas to grade against. Open it again to rebuild the questions.");
+  const covered = knownIds(args.covered, units);
+  const earlier = (Array.isArray(args.earlier) ? args.earlier : []).map(String).filter((s) => s.trim());
+  const list = (us: RecapUnit[]) => us.map((u) => `${u.id}: ${u.text}`).join("\n");
+  const prompt = `A student explained a passage from memory. Grade it against the ideas below.
+
+PASSAGE:
+${args.sourceText.slice(0, 6000)}
+
+BIG IDEAS:
+${list(units.filter((u) => u.importance === "big"))}
+
+SMALL FACTS (optional, never held against the student):
+${list(units.filter((u) => u.importance === "detail")) || "(none)"}
+${
+  earlier.length
+    ? `
+WHAT THE STUDENT ALREADY EXPLAINED IN EARLIER STEPS:
+"""${earlier.join("\n---\n").slice(0, 4000)}"""
+Already credited: ${covered.join(", ") || "none"}. The student was told NOT to repeat these. Mark a credited idea "wrong" only if the new answer contradicts it, and never mention that it wasn't repeated.
+`
+    : ""
+}
+STUDENT ANSWER:
+"""${args.answer.slice(0, 4000)}"""
+
+Grade the idea, not the wording. Short, casual answers are fine, and the answer may have been dictated, so ignore spelling, punctuation and misheard words.
+For every id give a status: "hit" (the idea is there, in any words), "partial" (heading the right way but a key part is missing), "miss" (not mentioned), "wrong" (states something the passage contradicts, such as a reversed relationship).
+Leaving something out is "miss", never "wrong".
+"connection": do the student's answers, earlier ones included, say how the big ideas fit together? Same four statuses.
+"mixups": only things the student actually stated that are wrong, each as one plain sentence saying what they wrote and what is right. Empty if nothing was wrong. Be direct: don't soften a real misunderstanding or hide it among praise.
+"errorTags": only for big ideas that were missed or wrong. Never for small facts.
+
+Return:
+{
+  "units": [{ "id": "u1", "status": "hit", "note": "<short; empty for a miss>" }],
+  "connection": { "status": "hit", "note": "<one short sentence>" },
+  "mixups": [],
+  "errorTags": [],
+  "feedback": "<1-2 sentences to the student: what they understood, then the one big idea to fix next. Don't list missed small facts>"
+}`;
+  const g = await askJSON<Record<string, unknown>>(prompt);
+  if (!Array.isArray(g.units)) throw new Error("The AI's grade couldn't be read. Try again.");
+  return {
+    ...scoreRecap(units, g.units, g.connection, covered),
+    mixups: (Array.isArray(g.mixups) ? g.mixups : []).map(String).filter(Boolean),
+    errorTags: dedupeTags(g.errorTags),
+    feedback: String(g.feedback ?? ""),
+  };
 }
 
 // ── Fresh Scouter passage from a real article ──
@@ -281,7 +354,7 @@ export interface LadderItem {
 
 export interface Ladder {
   items: LadderItem[];
-  ideaUnits: IdeaUnit[];
+  ideaUnits: RecapUnit[];
 }
 
 export async function buildLadder(section: LectureSection): Promise<Ladder> {
@@ -300,14 +373,18 @@ Levels, in order (use these exact skill ids):
 7 reconstruction: "Close the text. Explain the whole thing from memory."
 
 Hints must not give away the answer: hint 1 is a gentle pointer to where to look, hint 2 is a stronger cue (e.g. first step of the chain).
-Also extract 4-8 idea units for grading closed-book reconstruction.
+Also extract 4-8 idea units for grading closed-book reconstruction, each marked "big" or "detail":
+- "big" (2 to 4 of them): the main point, the mechanism or logic behind it, and how the pieces relate. What a student must understand to explain the topic or reason through a question about it.
+- "detail": lists, names, numbers, examples and single facts. If the idea is a list or a set of levels, the logic behind it is big and its members are one detail.
+"ask" is a short question that prompts the idea. It must not state or hint at the answer.
 
 Return:
 {
   "items": [{ "skill": "literal", "question": "...", "expected": "<model answer>", "hints": ["...", "..."] }],
-  "ideaUnits": [{ "id": "u1", "kind": "main" | "fact" | "cause", "text": "..." }]
+  "ideaUnits": [{ "id": "u1", "kind": "main" | "fact" | "cause", "importance": "big" | "detail", "text": "...", "ask": "..." }]
 }`;
-  return askJSON<Ladder>(prompt, 4000);
+  const l = await askJSON<Ladder>(prompt, 4000);
+  return { ...l, ideaUnits: recapUnits(l.ideaUnits) };
 }
 
 export interface AnswerGrade {
@@ -315,6 +392,8 @@ export interface AnswerGrade {
   verdict: "correct" | "partial" | "incorrect";
   feedback: string;
   errorTags: ErrorTag[];
+  /** Ids of idea units this answer already explains, so the last step doesn't ask for them again. */
+  covered: string[];
 }
 
 export async function gradeAnswer(args: {
@@ -323,7 +402,9 @@ export async function gradeAnswer(args: {
   expected: string;
   answer: string;
   context: string;
+  ideaUnits?: unknown;
 }): Promise<AnswerGrade> {
+  const units = recapUnits(args.ideaUnits);
   const prompt = `Grade the student's answer for the "${args.skill}" step.
 
 CONTEXT:
@@ -333,10 +414,19 @@ QUESTION: ${args.question}
 MODEL ANSWER: ${args.expected}
 STUDENT ANSWER: """${args.answer.slice(0, 2000)}"""
 
-Grade meaning, not wording. Plain-English paraphrase is fine.
-Return: { "score": <0-100>, "verdict": "correct" | "partial" | "incorrect", "feedback": "<1-2 sentences>", "errorTags": [] }`;
+Grade meaning, not wording. Plain-English paraphrase is fine. The answer may have been dictated, so ignore spelling, punctuation and misheard words.
+${
+  units.length
+    ? `
+IDEAS IN THE SECTION:
+${units.map((u) => `${u.id}: ${u.text}`).join("\n")}
+"covered": ids of the ideas the student's answer itself states correctly, in any words. Leave out ideas that are only hinted at, half right, or found only in the question. This list doesn't affect the score.
+`
+    : ""
+}
+Return: { "score": <0-100>, "verdict": "correct" | "partial" | "incorrect", "feedback": "<1-2 sentences>", "errorTags": []${units.length ? ', "covered": ["u1"]' : ""} }`;
   const g = await askJSON<AnswerGrade>(prompt, 800);
-  return { ...g, errorTags: dedupeTags(g.errorTags) };
+  return { ...g, errorTags: dedupeTags(g.errorTags), covered: knownIds(g.covered, units) };
 }
 
 // ── Clinical vignette efficiency ──

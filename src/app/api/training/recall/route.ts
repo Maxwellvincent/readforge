@@ -1,5 +1,4 @@
-import { gradeRecall } from "@/lib/training/ai";
-import type { IdeaUnit } from "@/lib/training/passages";
+import { gradeRecap } from "@/lib/training/ai";
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
 import { completeRecall, getRecallItem, listDueRecall } from "@/lib/training/store";
 
@@ -28,11 +27,10 @@ export async function POST(request: Request) {
     const item = await getRecallItem(user.uid, id);
     if (!item) return Response.json({ error: "Not found" }, { status: 404 });
 
-    const grade = await gradeRecall({
+    const grade = await gradeRecap({
       sourceText: item.sourceText,
-      ideaUnits: item.ideaUnits as IdeaUnit[],
+      ideaUnits: item.ideaUnits,
       answer,
-      kind: "delayed",
     });
 
     const next = await completeRecall(user.uid, item.id, grade.score, seconds ?? null, grade.errorTags);

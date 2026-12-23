@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BookA, Bookmark, Brain, Plus, RotateCcw, Trash2, Trophy } from "lucide-react";
+import { BookA, Bookmark, Brain, Pencil, Plus, RotateCcw, Trash2, Trophy } from "lucide-react";
 import type { WordInfo } from "@/lib/vocab/ai";
 import type { InboxEntry, WordEntry } from "@/lib/vocab/store";
 import {
@@ -10,6 +10,7 @@ import {
   MASTERED_STABILITY_DAYS,
   MEDICAL_TOPICS,
   quizKind,
+  type ExplainGrade,
   type Grade,
   type QuizKind,
   type WordCategory,
@@ -58,6 +59,10 @@ export function WordBank() {
     load();
   }, [load]);
 
+  // Patch in place, so editing mid-review doesn't reload the queue.
+  const setMeaning = (id: string, myMeaning: string) =>
+    setWords((ws) => (ws ?? []).map((w) => (w.id === id ? { ...w, myMeaning } : w)));
+
   const due = useMemo(() => (words ?? []).filter((w) => isDue(w, now)), [words, now]);
   const mastered = (words ?? []).filter((w) => w.mastered).length;
   const learning = (words?.length ?? 0) - mastered;
@@ -102,7 +107,7 @@ export function WordBank() {
       {words === null ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : tab === "review" ? (
-        <ReviewQueue due={due} onDone={load} onAdd={() => setTab("add")} />
+        <ReviewQueue due={due} onMeaning={setMeaning} onDone={load} onAdd={() => setTab("add")} />
       ) : tab === "saved" ? (
         <SavedForLater inbox={inbox} onChange={load} />
       ) : tab === "add" ? (
@@ -118,7 +123,7 @@ export function WordBank() {
       ) : tab === "packs" ? (
         <WordPacks words={words} onChange={load} />
       ) : (
-        <WordList words={words} onChange={load} />
+        <WordList words={words} onMeaning={setMeaning} onChange={load} />
       )}
     </div>
   );
@@ -239,6 +244,104 @@ function Roots({ w }: { w: Pick<WordInfo, "roots" | "etymology"> }) {
   );
 }
 
+// ── Your meaning ──
+
+/** Asks whether a meaning is only a cause or effect. If the check itself fails, saving goes ahead. */
+async function checkMeaning(w: Pick<WordInfo, "word" | "definition">, myMeaning: string): Promise<string | null> {
+  try {
+    const d = await api<{ nudge: string | null }>("/api/vocab", {
+      action: "check-meaning",
+      word: w.word,
+      definition: w.definition,
+      myMeaning,
+    });
+    return d.nudge;
+  } catch {
+    return null;
+  }
+}
+
+function MeaningNudge({ text }: { text: string }) {
+  return (
+    <p role="status" className="text-sm border border-violet-500/30 bg-violet-500/5 rounded-xl px-4 py-3">
+      {text} <span className="text-muted-foreground">You can change it above, or keep your version.</span>
+    </p>
+  );
+}
+
+/** Your saved meaning, with an edit button. You get at most one nudge per edit. */
+function MyMeaning({ w, onSaved }: { w: WordEntry; onSaved: (id: string, myMeaning: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [nudge, setNudge] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function close() {
+    setDraft(null);
+    setNudge(null);
+    setError(null);
+  }
+
+  async function save() {
+    const text = (draft ?? "").trim();
+    setLoading(true);
+    setError(null);
+    try {
+      const n = nudge ? null : await checkMeaning(w, text);
+      if (n) {
+        setNudge(n);
+        return;
+      }
+      await api("/api/vocab", { action: "meaning", id: w.id, myMeaning: text });
+      onSaved(w.id, text);
+      close();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (draft === null) {
+    return (
+      <p className="text-sm">
+        <span className="text-muted-foreground">Your meaning: </span>
+        {w.myMeaning}{" "}
+        <button
+          onClick={() => setDraft(w.myMeaning)}
+          className="inline-flex items-center gap-1 text-violet-500 hover:underline"
+          aria-label={`Edit your meaning of ${w.word}`}
+        >
+          <Pencil className="w-3.5 h-3.5" /> Edit
+        </button>
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <TextArea
+        rows={2}
+        maxLength={500}
+        className="min-h-0"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        disabled={loading}
+        aria-label="Your meaning"
+      />
+      {nudge && <MeaningNudge text={nudge} />}
+      <ErrorBox message={error} />
+      <div className="flex gap-2">
+        <PrimaryButton loading={loading} disabled={draft.trim().length < 3} onClick={save}>
+          Save
+        </PrimaryButton>
+        <GhostButton disabled={loading} onClick={close}>
+          Cancel
+        </GhostButton>
+      </div>
+    </div>
+  );
+}
+
 // ── Add ──
 
 export function AddWordForm({
@@ -261,10 +364,12 @@ export function AddWordForm({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [nudge, setNudge] = useState<string | null>(null);
 
   async function lookUp() {
     setLoading(true);
     setError(null);
+    setNudge(null);
     setSaved(null);
     try {
       setInfo(await api<WordInfo>("/api/vocab", { action: "define", word, context: ctx }));
@@ -289,12 +394,19 @@ export function AddWordForm({
     setLoading(true);
     setError(null);
     try {
+      // One nudge at most: the next tap saves whatever you wrote.
+      const n = nudge ? null : await checkMeaning(info, meaning);
+      if (n) {
+        setNudge(n);
+        return;
+      }
       const w = await api<WordEntry>("/api/vocab", { action: "save", ...info, myMeaning: meaning, context: ctx, source });
       setSaved(w.word);
       setInfo(null);
       setWord("");
       setCtx("");
       setMeaning("");
+      setNudge(null);
       onSaved?.(w);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed");
@@ -342,6 +454,7 @@ export function AddWordForm({
             </p>
             <TextArea rows={3} className="min-h-0" value={meaning} onChange={(e) => setMeaning(e.target.value)} />
           </div>
+          {nudge && <MeaningNudge text={nudge} />}
           <PrimaryButton loading={loading} disabled={meaning.trim().length < 3} onClick={save}>
             <Plus className="w-4 h-4" /> Add to Word Bank
           </PrimaryButton>
@@ -355,16 +468,31 @@ export function AddWordForm({
 // ── Review ──
 
 interface Check {
-  score: number;
-  feedback: string;
+  score?: number;
+  feedback?: string;
+  explain?: ExplainGrade; // "Explain it" only: meaning and concept scored apart
+  firstMeaning?: number; // meaning score before the nudge
+  nudge?: string | null; // set while the missing meaning can still be filled in
+  why?: string;
   suggested: Grade;
   intervals: Record<Grade, number>;
 }
 
-function ReviewQueue({ due, onDone, onAdd }: { due: WordEntry[]; onDone: () => void; onAdd: () => void }) {
+function ReviewQueue({
+  due,
+  onMeaning,
+  onDone,
+  onAdd,
+}: {
+  due: WordEntry[];
+  onMeaning: (id: string, myMeaning: string) => void;
+  onDone: () => void;
+  onAdd: () => void;
+}) {
   const [i, setI] = useState(0);
   const [answer, setAnswer] = useState("");
   const [check, setCheck] = useState<Check | null>(null);
+  const [addition, setAddition] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [doneCount, setDoneCount] = useState(0);
@@ -401,6 +529,29 @@ function ReviewQueue({ due, onDone, onAdd }: { due: WordEntry[]; onDone: () => v
     }
   }
 
+  // Fill in the missing meaning, then get the suggested rating.
+  async function fillIn() {
+    if (!check?.explain) return;
+    const first = check.explain;
+    setLoading(true);
+    setError(null);
+    try {
+      const next = await api<Check>("/api/vocab/review", {
+        action: "check",
+        id: w.id,
+        kind,
+        answer,
+        addition,
+        firstConcept: first.concept,
+      });
+      setCheck({ ...next, firstMeaning: first.meaning });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Grading failed");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function rate(grade: Grade) {
     setLoading(true);
     setError(null);
@@ -409,6 +560,7 @@ function ReviewQueue({ due, onDone, onAdd }: { due: WordEntry[]; onDone: () => v
       setDoneCount((n) => n + 1);
       setI((n) => n + 1);
       setAnswer("");
+      setAddition("");
       setCheck(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed");
@@ -466,24 +618,62 @@ function ReviewQueue({ due, onDone, onAdd }: { due: WordEntry[]; onDone: () => v
             I don&apos;t know
           </GhostButton>
         </div>
+      ) : check.nudge && check.explain ? (
+        <div className="space-y-4">
+          <ExplainScores grade={check.explain} />
+          <div className="border border-violet-500/30 bg-violet-500/5 rounded-xl p-4 space-y-3">
+            <p className="text-sm">{check.nudge}</p>
+            <TextArea
+              rows={2}
+              className="min-h-0"
+              value={addition}
+              onChange={(e) => setAddition(e.target.value)}
+              disabled={loading}
+              aria-label="The missing meaning"
+              placeholder="Just the missing piece. Your first answer still counts."
+            />
+            <div className="flex gap-2">
+              <PrimaryButton loading={loading} disabled={!addition.trim()} onClick={fillIn}>
+                Add it
+              </PrimaryButton>
+              <GhostButton
+                disabled={loading}
+                onClick={() => {
+                  setAddition("");
+                  setCheck({ ...check, nudge: null });
+                }}
+              >
+                Show the answer
+              </GhostButton>
+            </div>
+          </div>
+        </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex items-center gap-2">
-            <ScorePill score={check.score} />
-            <p className="text-sm">{check.feedback}</p>
-          </div>
+          {check.firstMeaning !== undefined && (
+            <p className="text-sm">
+              <span className="text-muted-foreground">You added: </span>
+              {addition}
+            </p>
+          )}
+          {check.explain ? (
+            <ExplainScores grade={check.explain} firstMeaning={check.firstMeaning} notes />
+          ) : (
+            <div className="flex items-center gap-2">
+              <ScorePill score={check.score ?? 0} />
+              <p className="text-sm">{check.feedback}</p>
+            </div>
+          )}
           <div className="bg-muted/30 rounded-xl p-4 space-y-2">
             <p className="font-semibold">
               {w.word} <span className="text-sm text-muted-foreground italic font-normal">{w.partOfSpeech}</span>
             </p>
             <Roots w={w} />
             <p className="text-sm">{w.definition}</p>
-            <p className="text-sm">
-              <span className="text-muted-foreground">Your meaning: </span>
-              {w.myMeaning}
-            </p>
+            <MyMeaning key={w.id} w={w} onSaved={onMeaning} />
           </div>
           <div>
+            {check.why && <p className="text-sm mb-1">{check.why}</p>}
             <p className="text-xs text-muted-foreground mb-2">How well did you know it? (suggested: {GRADE_LABELS[check.suggested]})</p>
             <div className="grid grid-cols-4 gap-2">
               {([1, 2, 3, 4] as Grade[]).map((g) => (
@@ -510,13 +700,55 @@ function ReviewQueue({ due, onDone, onAdd }: { due: WordEntry[]; onDone: () => v
   );
 }
 
+/** Meaning and concept side by side. Notes stay hidden during the nudge, since they can name the answer. */
+function ExplainScores({ grade, firstMeaning, notes = false }: { grade: ExplainGrade; firstMeaning?: number; notes?: boolean }) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <div className="rounded-xl border border-border p-3 space-y-1.5">
+        <p className="text-sm font-medium flex flex-wrap items-center gap-2">
+          Meaning
+          {firstMeaning !== undefined && (
+            <>
+              <ScorePill score={firstMeaning} />
+              <span className="text-xs font-normal text-muted-foreground">after the nudge</span>
+            </>
+          )}
+          <ScorePill score={grade.meaning} />
+        </p>
+        <p className={cn("text-sm", !notes && "text-muted-foreground")}>{(notes && grade.meaningNote) || "What the word is"}</p>
+      </div>
+      <div className="rounded-xl border border-border p-3 space-y-1.5">
+        <p className="text-sm font-medium flex flex-wrap items-center gap-2">
+          Concept
+          {grade.concept === null ? (
+            <span className="text-xs font-normal text-muted-foreground">not in your answer</span>
+          ) : (
+            <ScorePill score={grade.concept} />
+          )}
+        </p>
+        <p className={cn("text-sm", !notes && "text-muted-foreground")}>
+          {(notes && grade.conceptNote) || "Why it happens and what it leads to"}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 // ── List ──
 
 type Status = "all" | "due" | "learning" | "mastered";
 type WordSort = "newest" | "az" | "due" | "weakest";
 const WORD_PAGE = 12;
 
-function WordList({ words, onChange }: { words: WordEntry[]; onChange: () => void }) {
+function WordList({
+  words,
+  onMeaning,
+  onChange,
+}: {
+  words: WordEntry[];
+  onMeaning: (id: string, myMeaning: string) => void;
+  onChange: () => void;
+}) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [cat, setCat] = useState<"all" | WordCategory>("all");
@@ -674,6 +906,7 @@ function WordList({ words, onChange }: { words: WordEntry[]; onChange: () => voi
               <div className="mt-3 space-y-2 text-sm">
                 <Roots w={w} />
                 <p>{w.definition}</p>
+                <MyMeaning w={w} onSaved={onMeaning} />
                 {w.context && <p className="text-muted-foreground italic">Seen: “{w.context}”</p>}
                 <p className="text-xs text-muted-foreground">
                   {w.reviews} reviews · {w.lapses} lapses · memory strength {w.stability ?? 0} days
