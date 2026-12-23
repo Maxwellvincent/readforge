@@ -14,6 +14,7 @@ import {
   readSpot,
   STAGES,
   STEP1_SECONDS,
+  unaided,
   type FindingResult,
   type Stage,
   type StepTimes,
@@ -25,20 +26,20 @@ import { ERROR_TAGS, wordCount, type ErrorTag } from "@/lib/training/skills";
 import { cn } from "@/lib/utils";
 import { api, ChoiceRow, ErrorBox, fmt, GhostButton, PageHeader, Panel, PrimaryButton, TextArea, useTrainingProfile } from "./shared";
 import { BlockSummary, Review } from "./vignette/Review";
-import { AnswerStep, CaseLines, draftDone, MeaningFeedback, MeaningFields, Walkthrough, type MeaningDraft } from "./vignette/steps";
+import { AnswerStep, CaseLines, draftDone, Hints, MeaningFields, ThoughtProcess, type MeaningDraft } from "./vignette/steps";
 
 type Phase =
   | "setup"
   | "primer"
   | "leadin"
-  | "walkthrough" // stage 1, or after "Haven't learned this yet"
-  | "stem" // tap the lines that matter
-  | "meaning" // say what they mean
-  | "checked" // stage 2: the meanings, before you answer
+  | "solve" // stages 1 and 2: case, question and choices together
+  | "stem" // stage 3: tap the lines that matter
+  | "meaning" // stage 3: say what they tell you
   | "summarise" // stage 3: one sentence
   | "answer"
   | "exam" // stage 4: everything on one page
   | "feedback"
+  | "shown" // after "Haven't learned this yet"
   | "summary";
 
 const SPOT_KEY = "readforge:vignette-spot";
@@ -124,9 +125,11 @@ export function VignetteTrainer() {
   const [grades, setGrades] = useState<MeaningGrade[]>([]);
   const [oneLiner, setOneLiner] = useState("");
   const [choice, setChoice] = useState<number | null>(null);
+  const [crossed, setCrossed] = useState<number[]>([]);
   const [locked, setLocked] = useState(false);
   const [confidence, setConfidence] = useState<number | null>(null);
-  const [skipped, setSkipped] = useState(false);
+  const [hintsShown, setHintsShown] = useState(0);
+  const [sawPrimer, setSawPrimer] = useState(false);
   const [openedFirst, setOpenedFirst] = useState<"question" | "case" | null>(null);
   const [bothOpen, setBothOpen] = useState(false);
   const [selfTag, setSelfTag] = useState<ErrorTag | null>(null);
@@ -141,7 +144,7 @@ export function VignetteTrainer() {
       ? null
       : phase === "leadin"
         ? task ? "writing" : "question"
-        : phase === "stem"
+        : phase === "stem" || phase === "solve"
           ? "case"
           : phase === "meaning" || phase === "summarise"
             ? "writing"
@@ -215,9 +218,11 @@ export function VignetteTrainer() {
       setGrades([]);
       setOneLiner("");
       setChoice(null);
+      setCrossed([]);
       setLocked(false);
       setConfidence(null);
-      setSkipped(false);
+      setHintsShown(0);
+      setSawPrimer(showPrimer && st >= 3);
       setOpenedFirst(null);
       setBothOpen(false);
       setSelfTag(null);
@@ -243,8 +248,8 @@ export function VignetteTrainer() {
   const typedAnswers = (lines: number[]) =>
     lines.flatMap((i) => (drafts[i] && !drafts[i].unknown && drafts[i].text.trim() ? [{ sentence: i, text: drafts[i].text }] : []));
 
-  /** Which lines you explain: the key ones together, or the ones you tapped on your own. */
-  const explainLines = v ? (stage === 2 ? v.relevant : picked.slice(0, MAX_EXPLAIN)) : [];
+  /** Stage 3: the lines you explain are the ones you tapped. */
+  const explainLines = picked.slice(0, MAX_EXPLAIN);
 
   function finding(i: number, gs: MeaningGrade[]): FindingResult {
     const f = v!.findings[i];
@@ -254,26 +259,7 @@ export function VignetteTrainer() {
       finding: f.finding,
       spotted: stage === 2 || stage === 3 ? picked.includes(f.sentence) : null,
       meaning: d?.unknown ? "unknown" : g ? (g.score >= 60 ? "knew" : g.score >= 40 ? "partly" : "unknown") : null,
-      hint: !!d?.hint,
     };
-  }
-
-  async function checkMeanings() {
-    if (!v) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const answers = typedAnswers(explainLines);
-      if (answers.length) {
-        const { grades: gs } = await api<{ grades: MeaningGrade[] }>("/api/training/ai", { action: "gradeMeanings", vignette: v, answers });
-        setGrades(gs);
-      }
-      setPhase("checked");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't check that");
-    } finally {
-      setLoading(false);
-    }
   }
 
   async function submit(sure: number) {
@@ -282,7 +268,7 @@ export function VignetteTrainer() {
     setLoading(true);
     setError(null);
     try {
-      let gs = grades;
+      let gs: MeaningGrade[] = [];
       let own: OwnWords | null = null;
       if (stage === 3) {
         const answers = typedAnswers(explainLines);
@@ -301,7 +287,7 @@ export function VignetteTrainer() {
       const correct = choice === v.answer;
       setCurrent(result({ correct, confidence: sure, findings, task: own?.taskScore ?? null, compression: own?.score ?? null }));
       // A first guess at why, from what you did; you can change it.
-      if (!correct && stage > 1) {
+      if (!correct) {
         if (findings.some((f) => f.meaning === "unknown")) setSelfTag("K");
         else if (findings.some((f) => f.spotted === false)) setSelfTag("R");
       }
@@ -331,18 +317,18 @@ export function VignetteTrainer() {
       tags: [],
       findings: [],
       openedFirst,
+      hints: hintsShown + (sawPrimer ? 1 : 0),
       skipped: false,
       ...x,
     };
   }
 
-  /** Not taught yet: keep the topic for later, show how it works, score nothing. */
+  /** Not taught yet: keep the topic for later, show the thought process, score nothing. */
   function notLearned() {
     if (!v) return;
-    setSkipped(true);
     setError(null);
     setCurrent(result({ skipped: true, attention: null }));
-    setPhase("walkthrough");
+    setPhase("shown");
     api("/api/levels", {
       action: "to-learn",
       skill: "vignette_clues",
@@ -375,9 +361,9 @@ export function VignetteTrainer() {
         domain: "medical",
         title: `Vignette block · ${STAGES[all[0].stage].name}`,
         data: { spot, results: all },
-        // Help came before the answer in the first two stages, so they aren't scores.
+        // A hint or a skip means it isn't your score.
         attempts: all
-          .filter((r) => r.stage >= 3 && !r.skipped)
+          .filter(unaided)
           .flatMap((r) => [
             { skill: "vignette_accuracy", score: r.correct ? 100 : 0, seconds: r.seconds, words: r.words, confidence: r.confidence, error_tags: r.tags },
             ...(r.attention !== null ? [{ skill: "selective_attention", score: r.attention }] : []),
@@ -394,6 +380,14 @@ export function VignetteTrainer() {
   }
 
   const togglePick = (i: number) => setPicked((p) => (p.includes(i) ? p.filter((x) => x !== i) : [...p, i]));
+  function choose(i: number) {
+    setChoice(i);
+    setCrossed((xs) => xs.filter((x) => x !== i));
+  }
+  function cross(i: number) {
+    setCrossed((xs) => (xs.includes(i) ? xs.filter((x) => x !== i) : [...xs, i]));
+    if (choice === i) setChoice(null);
+  }
   const setDraft = (line: number, d: MeaningDraft) => setDrafts((all) => ({ ...all, [line]: d }));
   function open(part: "question" | "case") {
     if (!openedFirst) setOpenedFirst(part);
@@ -402,16 +396,19 @@ export function VignetteTrainer() {
   const isOpen = (part: "question" | "case") => bothOpen || openedFirst === part;
 
   const working = phase !== "setup" && phase !== "summary";
-  const canSkip = !skipped && !locked && ["leadin", "stem", "meaning", "summarise", "answer", "exam"].includes(phase) && !(phase === "exam" && !bothOpen);
+  const canSkip = !locked && ["leadin", "solve", "stem", "meaning", "summarise", "answer", "exam"].includes(phase) && !(phase === "exam" && !bothOpen);
   const answerStep = v && (
     <AnswerStep
       v={v}
       choice={choice}
+      crossed={crossed}
       locked={locked}
+      blocked={phase === "solve" && stage === 2 && !picked.length ? "Tap at least one line first" : phase === "exam" && !bothOpen ? "Open the case first" : null}
       loading={loading}
       failed={!!error}
       confidence={confidence}
-      onChoose={setChoice}
+      onChoose={choose}
+      onCross={cross}
       onLock={() => setLocked(true)}
       onConfidence={submit}
     />
@@ -422,7 +419,7 @@ export function VignetteTrainer() {
     <div className="p-4 sm:p-8 max-w-3xl mx-auto">
       <PageHeader
         title="Vignette Speed"
-        subtitle="Learn to read a case with help first. The help comes off as you improve, then the clock comes on."
+        subtitle="Solve the case first, then see how to think it through. More is asked of you as you improve, then the clock comes on."
         icon={<Stethoscope className="w-6 h-6 text-rose-400" />}
       />
 
@@ -443,9 +440,9 @@ export function VignetteTrainer() {
           <div>
             <p className="reading-sm">{STAGES[start.stage].blurb}</p>
             <p className="text-sm text-muted-foreground mt-1">
-              Two strong answers in a row move you on. Two misses in three bring some help back.
+              Two strong answers in a row move you on. Two misses in three move you back a step.
               {start.stage === 4 && start.level < 5 && " In Exam, the cases get harder too, up to the real Step 1 mix."}
-              {start.stage < 3 && " Nothing here counts toward your scores yet."}
+              {start.stage < 3 && " Hints are there if you ask, but a question you use one on isn't scored."}
             </p>
             <p className="text-sm mt-3">
               <span className="font-medium">Difficulty {caseLevel(start.stage, start.level)} of 5:</span> {LEVEL_LABEL[caseLevel(start.stage, start.level) - 1]}
@@ -488,7 +485,7 @@ export function VignetteTrainer() {
                     onChange={(x) => setShowPrimer(x === 1)}
                     options={[
                       { value: 0, label: "No" },
-                      { value: 1, label: "Yes, practice reading only" },
+                      { value: 1, label: "Yes, and don't score it" },
                     ]}
                   />
                   <ChoiceRow
@@ -531,15 +528,8 @@ export function VignetteTrainer() {
         <Panel className="space-y-4">
           <StepLabel>Read the question first</StepLabel>
           <p className="font-medium text-lg">{v.leadIn}</p>
-          {stage === 1 ? (
-            <>
-              {v.asks && (
-                <p className="reading-sm rounded-xl bg-accent px-4 py-3">
-                  <span className="font-medium">What it wants:</span> {v.asks}
-                </p>
-              )}
-              <PrimaryButton onClick={() => setPhase("walkthrough")}>Show me the case</PrimaryButton>
-            </>
+          {stage <= 2 ? (
+            <PrimaryButton onClick={() => setPhase("solve")}>Show the case</PrimaryButton>
           ) : (
             <>
               <div>
@@ -561,17 +551,25 @@ export function VignetteTrainer() {
         </Panel>
       )}
 
-      {phase === "walkthrough" && v && (
+      {phase === "solve" && v && (
         <Panel className="space-y-4">
-          <StepLabel>{skipped ? "Not scored. Here's how it works" : "What each finding means"}</StepLabel>
+          <StepLabel>{stage === 2 ? "Tap the lines that decide it, then answer" : "Answer it"}</StepLabel>
+          <CaseLines v={v} marked={picked} onToggle={stage === 2 && !locked ? togglePick : undefined} />
+          <p className="font-medium">{v.leadIn}</p>
           <ErrorBox message={error} />
-          {skipped && (
-            <p className="text-sm">
-              <span className="font-medium">Answer:</span> {v.choices[v.answer]}
-            </p>
-          )}
-          <Walkthrough v={v} doneLabel={skipped ? nextLabel(index, blockSize) : "Now answer it"} onDone={() => (skipped ? void advance() : setPhase("answer"))} />
-          {loading && <p className="text-sm text-muted-foreground">Loading…</p>}
+          {answerStep}
+          {!locked && <Hints v={v} shown={hintsShown} onMore={() => setHintsShown((n) => n + 1)} />}
+        </Panel>
+      )}
+
+      {phase === "shown" && v && (
+        <Panel className="space-y-4">
+          <StepLabel>Not scored. The topic is on your to-learn list</StepLabel>
+          <ErrorBox message={error} />
+          <CaseLines v={v} marked={v.relevant} />
+          <p className="font-medium">{v.leadIn}</p>
+          <ThoughtProcess v={v} />
+          <PrimaryButton loading={loading} onClick={advance}>{nextLabel(index, blockSize)}</PrimaryButton>
         </Panel>
       )}
 
@@ -589,34 +587,14 @@ export function VignetteTrainer() {
       {phase === "meaning" && v && (
         <Panel className="space-y-5">
           <StepLabel>What do they tell you?</StepLabel>
-          {stage === 2 && (
-            <p className="text-sm">
-              You found {v.relevant.filter((i) => picked.includes(i)).length} of the {v.relevant.length} lines this question needs. Here are all of them.
-            </p>
-          )}
-          {stage === 3 && picked.length > MAX_EXPLAIN && (
+          {picked.length > MAX_EXPLAIN && (
             <p className="text-sm text-muted-foreground">Explain the first {MAX_EXPLAIN} you tapped.</p>
           )}
           <p className="font-medium">{v.leadIn}</p>
-          <MeaningFields v={v} lines={explainLines} drafts={drafts} onChange={setDraft} hints={stage === 2} />
-          <ErrorBox message={error} />
-          <PrimaryButton
-            loading={loading}
-            disabled={!explainLines.every((i) => draftDone(drafts[i]))}
-            onClick={() => (stage === 2 ? void checkMeanings() : setPhase("summarise"))}
-          >
-            {stage === 2 ? "Check my meanings" : "Next"}
+          <MeaningFields v={v} lines={explainLines} drafts={drafts} onChange={setDraft} />
+          <PrimaryButton disabled={!explainLines.every((i) => draftDone(drafts[i]))} onClick={() => setPhase("summarise")}>
+            Next
           </PrimaryButton>
-        </Panel>
-      )}
-
-      {phase === "checked" && v && (
-        <Panel className="space-y-4">
-          <StepLabel>What they mean</StepLabel>
-          {v.findings.map((f) => (
-            <MeaningFeedback key={f.sentence} v={v} f={f} draft={drafts[f.sentence]} grade={grades.find((g) => g.sentence === f.sentence)} />
-          ))}
-          <PrimaryButton onClick={() => setPhase("answer")}>Now answer it</PrimaryButton>
         </Panel>
       )}
 
@@ -641,7 +619,7 @@ export function VignetteTrainer() {
       {phase === "answer" && v && (
         <Panel className="space-y-4">
           <StepLabel>Answer</StepLabel>
-          <CaseLines v={v} marked={stage === 3 ? picked : v.relevant} />
+          <CaseLines v={v} marked={picked} />
           <p className="font-medium">{v.leadIn}</p>
           <ErrorBox message={error} />
           {answerStep}
@@ -662,17 +640,7 @@ export function VignetteTrainer() {
             <>
               <p className="font-medium">{v.leadIn}</p>
               <ErrorBox message={error} />
-              {bothOpen ? (
-                answerStep
-              ) : (
-                <div className="space-y-1.5">
-                  {v.choices.map((c, i) => (
-                    <p key={i} className="px-3 py-2 rounded-lg border border-border text-sm">
-                      {String.fromCharCode(65 + i)}. {c}
-                    </p>
-                  ))}
-                </div>
-              )}
+              {answerStep}
             </>
           ) : (
             <Cover onOpen={() => open("question")}>Open the question and choices</Cover>
@@ -682,7 +650,7 @@ export function VignetteTrainer() {
 
       {canSkip && (
         <button type="button" onClick={notLearned} disabled={loading} className="mt-3 text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground">
-          Haven&apos;t learned this yet: skip scoring and show me
+          Haven&apos;t learned this yet: don&apos;t score it, show me how to think it through
         </button>
       )}
 
@@ -692,6 +660,7 @@ export function VignetteTrainer() {
             v={v}
             r={current}
             choice={choice}
+            crossed={crossed}
             picked={picked}
             task={task}
             oneLiner={oneLiner}
@@ -748,16 +717,12 @@ function WhyThisWay() {
       <summary className="cursor-pointer text-sm text-muted-foreground">Why it works this way</summary>
       <ul className="list-disc pl-5 pt-3 space-y-2 text-sm">
         <li>
-          Worked examples whose steps drop away led to fewer errors and better results on similar problems than switching between full examples and
-          problems. Very different problems showed no clear gain. {link("https://escholarship.org/content/qt81b9j9hs/qt81b9j9hs.pdf", "Renkl, Atkinson & Maier, 2000")}
+          You answer first because trying a problem before the lesson led to better understanding than being taught first, across 53 studies. It
+          mattered that the teaching afterwards built on the attempt. {link("https://doi.org/10.3102/00346543211019105", "Sinha & Kapur, 2021")}
         </li>
         <li>
           Medical students who explained cases themselves, then studied prompted examples from residents, diagnosed new cases better a week later.{" "}
           {link("https://doi.org/10.1111/medu.12623", "Chamberland et al., 2015")}
-        </li>
-        <li>
-          Extra prompts can overload beginners, so the first step asks you nothing until the answer.{" "}
-          {link("https://doi.org/10.1007/s10459-018-09870-5", "Klein et al., 2019")}
         </li>
         <li>
           Difficulty 5 copies Step 1&apos;s published make-up: the{" "}

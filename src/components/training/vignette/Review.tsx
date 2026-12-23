@@ -3,17 +3,18 @@
 import Link from "next/link";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import type { MeaningGrade, Vignette } from "@/lib/training/ai";
-import { longestStep, paceSeconds, STEP1_SECONDS, type VignetteResult } from "@/lib/training/guided";
+import { longestStep, paceSeconds, STEP1_SECONDS, unaided, type VignetteResult } from "@/lib/training/guided";
 import { cn } from "@/lib/utils";
 import { withToday } from "@/lib/training/plan";
 import { NextOnToday, useFromToday } from "../NextOnToday";
 import { fmt, GhostButton, Panel, ScorePill } from "../shared";
-import { MeaningFeedback, type MeaningDraft } from "./steps";
+import { ThoughtProcess, YourMeaning, type MeaningDraft } from "./steps";
 
 export function Review({
   v,
   r,
   choice,
+  crossed,
   picked,
   task,
   oneLiner,
@@ -25,13 +26,14 @@ export function Review({
   v: Vignette;
   r: VignetteResult;
   choice: number | null;
+  crossed: number[];
   picked: number[];
   task: string;
   oneLiner: string;
   drafts: Record<number, MeaningDraft>;
   grades: MeaningGrade[];
   feedback: { task: string; compress: string };
-  /** Exam stage: say afterwards which findings you didn't know. */
+  /** Say afterwards which findings you didn't know (when you weren't asked to explain them). */
   onUnknown: (finding: number) => void;
 }) {
   return (
@@ -57,74 +59,87 @@ export function Review({
                 <span className="font-medium">{String.fromCharCode(65 + i)}.</span>
                 <span className="flex-1">{c}</span>
                 {mine && <span className="text-xs font-medium shrink-0">Your pick</span>}
-                {right && !mine && <span className="text-xs font-medium text-emerald-600 shrink-0">Answer</span>}
+                {right && !mine && <span className="text-xs font-medium text-emerald-600 shrink-0">{crossed.includes(i) ? "Answer · you crossed it out" : "Answer"}</span>}
               </div>
             );
           })}
         </div>
-        <p className="reading-sm text-muted-foreground">{v.explanation}</p>
+        {!r.correct && choice !== null && v.choiceNotes[choice] && (
+          <p className="reading-sm">
+            <span className="font-medium">Why not {String.fromCharCode(65 + choice)}:</span> {v.choiceNotes[choice]}
+          </p>
+        )}
       </div>
+
+      <ThoughtProcess
+        v={v}
+        under={(i) => {
+          const f = v.findings[i];
+          const res = r.findings[i];
+          const marked = res?.meaning === "unknown";
+          return (
+            <>
+              <YourMeaning draft={drafts[f.sentence]} grade={grades.find((g) => g.sentence === f.sentence)} />
+              {res?.spotted === false && <p className="text-sm text-muted-foreground">You didn&apos;t tap this line, so this one is a reading miss.</p>}
+              {r.stage !== 3 && (
+                <GhostButton
+                  aria-pressed={marked}
+                  className={cn("px-3 py-1.5", marked && "border-primary bg-primary/10")}
+                  onClick={() => onUnknown(i)}
+                >
+                  {marked ? "Marked: didn't know" : "I didn't know this"}
+                </GhostButton>
+              )}
+            </>
+          );
+        }}
+      />
+
+      {v.choiceNotes.length > 0 && (
+        <details className="rounded-xl border border-border px-4 py-3">
+          <summary className="cursor-pointer text-sm text-muted-foreground">Every choice explained</summary>
+          <ul className="space-y-2 pt-3 reading-sm">
+            {v.choiceNotes.map((n, i) => (
+              <li key={i}>
+                <span className="font-medium">{String.fromCharCode(65 + i)}. {v.choices[i]}:</span> {n}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       {r.stage >= 3 && <TimeBreakdown r={r} />}
 
-      {r.stage > 1 && (
+      {(r.attention !== null || r.task !== null || r.compression !== null) && (
         <div className="space-y-3 border-t border-border pt-4">
-          <div>
-            <p className="text-sm flex flex-wrap items-center gap-2">
-              <span className="font-medium">The case again</span>
-              {r.attention !== null && <ScorePill score={r.attention} />}
-            </p>
-            <div className="space-y-1 mt-2">
-              {v.sentences.map((s, i) => {
-                const needed = v.relevant.includes(i);
-                const chose = picked.includes(i);
-                return (
-                  <p
-                    key={i}
-                    className={cn(
-                      "px-3 py-1 rounded-lg reading-sm",
-                      r.stage === 4
-                        ? needed ? "bg-emerald-500/15" : "text-muted-foreground"
-                        : needed && chose ? "bg-emerald-500/15"
-                        : needed ? "bg-yellow-500/15"
-                        : chose ? "bg-red-500/10 line-through decoration-red-400/50"
-                        : "text-muted-foreground"
-                    )}
-                  >
-                    {s}
-                  </p>
-                );
-              })}
-              <p className="text-xs text-muted-foreground pt-1">
-                {r.stage === 4 ? "Green = the lines this question needed" : "Green = found · Yellow = missed · Struck = noise you picked"}
+          {r.attention !== null && (
+            <div>
+              <p className="text-sm flex flex-wrap items-center gap-2">
+                <span className="font-medium">Lines you tapped</span> <ScorePill score={r.attention} />
               </p>
-            </div>
-          </div>
-
-          {r.stage >= 3 && (
-            <div className="space-y-2">
-              <p className="text-sm font-medium">What the key findings mean</p>
-              {v.findings.map((f, i) => {
-                const res = r.findings[i];
-                return (
-                  <div key={f.sentence} className="space-y-1">
-                    <MeaningFeedback v={v} f={f} draft={drafts[f.sentence]} grade={grades.find((g) => g.sentence === f.sentence)} />
-                    {res?.spotted === false && <p className="text-sm text-muted-foreground px-1">You didn&apos;t tap this line, so this one is a reading miss.</p>}
-                    {r.stage === 4 && (
-                      <GhostButton
-                        aria-pressed={res?.meaning === "unknown"}
-                        className={cn("px-3 py-1.5", res?.meaning === "unknown" && "border-primary bg-primary/10")}
-                        onClick={() => onUnknown(i)}
-                      >
-                        {res?.meaning === "unknown" ? "Marked: didn't know" : "I didn't know this"}
-                      </GhostButton>
-                    )}
-                  </div>
-                );
-              })}
+              <div className="space-y-1 mt-2">
+                {v.sentences.map((s, i) => {
+                  const needed = v.relevant.includes(i);
+                  const chose = picked.includes(i);
+                  return (
+                    <p
+                      key={i}
+                      className={cn(
+                        "px-3 py-1 rounded-lg reading-sm",
+                        needed && chose ? "bg-emerald-500/15"
+                          : needed ? "bg-yellow-500/15"
+                          : chose ? "bg-red-500/10 line-through decoration-red-400/50"
+                          : "text-muted-foreground"
+                      )}
+                    >
+                      {s}
+                    </p>
+                  );
+                })}
+                <p className="text-xs text-muted-foreground pt-1">Green = found · Yellow = missed · Struck = noise you picked</p>
+              </div>
             </div>
           )}
-
           {r.task !== null && (
             <div>
               <p className="text-sm flex flex-wrap items-center gap-2">
@@ -204,9 +219,12 @@ export function BlockSummary({ results }: { results: VignetteResult[] }) {
   const fromToday = useFromToday();
   const done = results.filter((r) => !r.skipped);
   const skipped = results.length - done.length;
-  const scored = done.filter((r) => r.stage >= 3);
+  const scored = done.filter(unaided);
+  const hinted = done.length - scored.length;
+  // Only stages 3 and 4 keep reading time apart from everything else.
+  const clocked = done.filter((r) => r.stage >= 3);
   const exam = done.filter((r) => r.stage === 4);
-  const timed = scored.length ? Math.round(scored.reduce((s, r) => s + r.seconds, 0) / scored.length) : null;
+  const timed = clocked.length ? Math.round(clocked.reduce((s, r) => s + r.seconds, 0) / clocked.length) : null;
   const all = done.flatMap((r) => r.findings);
   const knew = all.filter((f) => f.meaning === "knew").length;
   const gaps = all.filter((f) => f.meaning === "unknown" || f.meaning === "partly");
@@ -231,7 +249,7 @@ export function BlockSummary({ results }: { results: VignetteResult[] }) {
         <Panel className="p-4">
           <p className="text-sm text-muted-foreground">Meanings not solid yet</p>
           <p className="text-2xl font-bold">{asked ? gaps.length : "–"}</p>
-          <p className="text-sm text-muted-foreground">{asked ? `Knowledge${knew ? ` · ${knew} you had` : ""}` : "Not checked at this step"}</p>
+          <p className="text-sm text-muted-foreground">{asked ? `Knowledge${knew ? ` · ${knew} you had` : ""}` : "None marked"}</p>
         </Panel>
       </div>
 
@@ -248,9 +266,9 @@ export function BlockSummary({ results }: { results: VignetteResult[] }) {
         <Panel className="space-y-3">
           {timed !== null && <p className="text-sm">Average time without writing: <span className="font-mono font-medium">{fmt(timed)}</span>. Step 1 allows about {fmt(STEP1_SECONDS)}.</p>}
           {exam.length > 0 && <p className="text-sm">You opened the question first on {exam.length - caseFirst} of {exam.length} exam-style cases.</p>}
-          {scored.length > 2 && (
+          {clocked.length > 2 && (
             <ResponsiveContainer width="100%" height={180}>
-              <LineChart data={scored.map((r) => ({ q: r.index + 1, seconds: r.seconds }))}>
+              <LineChart data={clocked.map((r) => ({ q: r.index + 1, seconds: r.seconds }))}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                 <XAxis dataKey="q" tick={{ fontSize: 12 }} />
                 <YAxis tick={{ fontSize: 12 }} />
@@ -264,8 +282,12 @@ export function BlockSummary({ results }: { results: VignetteResult[] }) {
 
       <p className="text-sm text-muted-foreground">
         {scored.length
-          ? <>Your work without help counted toward <Link href="/train/levels" className="text-primary hover:underline">Level Up · Step 1 vignettes</Link>.</>
-          : "Practice with help doesn't change your Level Up scores."}
+          ? <>
+              {scored.length} answered without help, and counted in your <Link href="/train/power" className="text-primary hover:underline">Power Level</Link>
+              {scored.some((r) => r.stage >= 2) && <> and <Link href="/train/levels" className="text-primary hover:underline">Level Up · Step 1 vignettes</Link></>}.
+            </>
+          : "Nothing from this block was scored."}
+        {hinted > 0 && ` ${hinted} answered with help, and not scored.`}
         {skipped > 0 && ` ${skipped} skipped as not learned yet, and not scored.`}
       </p>
       <NextOnToday current="vignette" />

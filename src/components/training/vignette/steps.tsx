@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { BookmarkPlus, Check, Lightbulb } from "lucide-react";
+import { BookmarkPlus, Check, Lightbulb, Undo2, X } from "lucide-react";
 import type { Finding, MeaningGrade, Vignette } from "@/lib/training/ai";
+import { lessLikely } from "@/lib/training/reasoning";
 import { cn } from "@/lib/utils";
 import { api, GhostButton, PrimaryButton, ScaleRow, TextArea } from "../shared";
 
@@ -37,27 +38,6 @@ export function CaseLines({
   );
 }
 
-/** Finding → what it means → why it matters for this question. */
-export function FindingCard({ f, source, children }: { f: Finding; source: string; children?: React.ReactNode }) {
-  return (
-    <div className="rounded-xl border border-border px-4 py-3 space-y-1.5">
-      <div className="flex items-start justify-between gap-3">
-        <p className="font-medium reading-sm">{f.finding}</p>
-        <SaveTerm f={f} source={source} />
-      </div>
-      <p className="reading-sm">
-        <span className="font-medium">Means:</span> {f.meaning}
-      </p>
-      {f.link && (
-        <p className="reading-sm">
-          <span className="font-medium">Why it matters here:</span> {f.link}
-        </p>
-      )}
-      {children}
-    </div>
-  );
-}
-
 function SaveTerm({ f, source }: { f: Finding; source: string }) {
   const [state, setState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   async function save() {
@@ -83,45 +63,87 @@ function SaveTerm({ f, source }: { f: Finding; source: string }) {
   );
 }
 
-/** Stage 1: the findings explained one at a time, then the case in one line. */
-export function Walkthrough({ v, onDone, doneLabel }: { v: Vignette; onDone: () => void; doneLabel: string }) {
-  const [shown, setShown] = useState(1);
-  const all = shown >= v.findings.length;
-  const cur = v.findings.slice(0, shown);
+/**
+ * The correct thought process, one clue at a time: what it says on its own, what it changes, and what's still possible.
+ * Shown after you answer, right or wrong. `under` adds what you wrote or a control to each step.
+ */
+export function ThoughtProcess({ v, under }: { v: Vignette; under?: (i: number) => React.ReactNode }) {
   return (
-    <div className="space-y-5">
-      <p className="text-sm text-muted-foreground">
-        Only the highlighted lines matter for this question. Everything else is background.
-      </p>
-      <CaseLines v={v} marked={cur.map((f) => f.sentence)} />
-      <p className="font-medium">{v.leadIn}</p>
-      <div className="space-y-2">
-        {cur.map((f) => (
-          <FindingCard key={f.sentence} f={f} source={v.sentences[f.sentence]} />
-        ))}
-      </div>
-      {all && v.oneLiner && (
-        <p className="reading-sm rounded-xl bg-accent px-4 py-3">
-          <span className="font-medium">Put together:</span> {v.oneLiner}
+    <div className="space-y-3">
+      <p className="font-medium">How to think it through</p>
+      {v.asks && (
+        <p className="reading-sm">
+          <span className="font-medium">The question wants:</span> {v.asks}
         </p>
       )}
-      {all ? (
-        <PrimaryButton onClick={onDone}>{doneLabel}</PrimaryButton>
-      ) : (
-        <PrimaryButton onClick={() => setShown((n) => n + 1)}>
-          Next finding ({shown} of {v.findings.length})
-        </PrimaryButton>
-      )}
+      <ol className="space-y-3">
+        {v.findings.map((f, i) => {
+          const dropped = lessLikely(v.findings, i);
+          return (
+            <li key={f.sentence} className="rounded-xl border border-border px-4 py-3 space-y-2">
+              <div className="flex items-start justify-between gap-3">
+                <p className="font-medium reading-sm">
+                  {i + 1}. {f.finding}
+                </p>
+                <SaveTerm f={f} source={v.sentences[f.sentence]} />
+              </div>
+              <p className="reading-sm">
+                <span className="font-medium">On its own:</span> {f.meaning}
+              </p>
+              {f.link && (
+                <p className="reading-sm">
+                  <span className="font-medium">{i === 0 ? "So far:" : "With the clues before it:"}</span> {f.link}
+                </p>
+              )}
+              {f.open.length > 0 && (
+                <div className="reading-sm">
+                  <span className="font-medium">Still possible:</span>{" "}
+                  <ul className="inline-flex flex-wrap gap-1.5 align-middle">
+                    {f.open.map((x) => (
+                      <li key={x} className="rounded-md bg-accent px-2 py-0.5 text-sm">{x}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {dropped.length > 0 && <p className="text-sm text-muted-foreground">Now less likely: {dropped.join(", ")}</p>}
+              {under?.(i)}
+            </li>
+          );
+        })}
+      </ol>
+      <p className="reading-sm rounded-xl bg-accent px-4 py-3">
+        <span className="font-medium">So the answer is {v.choices[v.answer]}.</span> {v.conclusion || v.explanation}
+      </p>
     </div>
   );
 }
 
+/** Help before answering, only when you ask, one nudge at a time. Any hint makes the question unscored. */
+export function Hints({ v, shown, onMore }: { v: Vignette; shown: number; onMore: () => void }) {
+  const all = hintsFor(v);
+  return (
+    <div className="space-y-2">
+      {all.slice(0, shown).map((h, i) => (
+        <p key={i} className="reading-sm rounded-xl bg-accent px-4 py-2.5">{h}</p>
+      ))}
+      {shown < all.length && (
+        <div className="flex flex-wrap items-center gap-3">
+          <GhostButton className="px-3 py-1.5" onClick={onMore}>
+            <Lightbulb className="w-3.5 h-3.5" /> {shown ? "Another hint" : "Hint"}
+          </GhostButton>
+          {!shown && <span className="text-sm text-muted-foreground">Using one means this question won&apos;t be scored.</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+const hintsFor = (v: Vignette) => [v.asks, ...v.findings.filter((f) => f.hint).map((f) => `Look at "${f.finding}". ${f.hint}`)].filter(Boolean);
+
 export interface MeaningDraft {
   text: string;
   unknown: boolean;
-  hint: boolean;
 }
-export const EMPTY_DRAFT: MeaningDraft = { text: "", unknown: false, hint: false };
+export const EMPTY_DRAFT: MeaningDraft = { text: "", unknown: false };
 export const draftDone = (d: MeaningDraft | undefined) => !!d && (d.unknown || d.text.trim().length >= 3);
 
 /** Say what each line tells you. "I don't know" is an answer: it marks a knowledge gap, not a reading miss. */
@@ -130,20 +152,17 @@ export function MeaningFields({
   lines,
   drafts,
   onChange,
-  hints,
 }: {
   v: Vignette;
   lines: number[];
   drafts: Record<number, MeaningDraft>;
   onChange: (line: number, d: MeaningDraft) => void;
-  hints: boolean;
 }) {
   return (
     <div className="space-y-4">
       {lines.map((i) => {
-        const f = hints ? v.findings.find((x) => x.sentence === i) : undefined;
         const d = drafts[i] ?? EMPTY_DRAFT;
-        const label = f?.finding ?? v.sentences[i];
+        const label = v.sentences[i];
         return (
           <div key={i} className="space-y-1.5">
             <p className="font-medium reading-sm">{label}</p>
@@ -154,14 +173,9 @@ export function MeaningFields({
               value={d.text}
               disabled={d.unknown}
               onChange={(e) => onChange(i, { ...d, text: e.target.value })}
-              placeholder={d.unknown ? "Marked as not known yet" : "What does this tell you is going on?"}
+              placeholder={d.unknown ? "Marked as not known yet" : "What does it tell you? If it could be several things, list them."}
             />
             <div className="flex flex-wrap gap-2">
-              {f?.hint && !d.hint && (
-                <GhostButton className="px-3 py-1.5" onClick={() => onChange(i, { ...d, hint: true })}>
-                  <Lightbulb className="w-3.5 h-3.5" /> Hint
-                </GhostButton>
-              )}
               <GhostButton
                 aria-pressed={d.unknown}
                 className={cn("px-3 py-1.5", d.unknown && "border-primary bg-primary/10")}
@@ -170,7 +184,6 @@ export function MeaningFields({
                 {d.unknown ? "Marked: don't know yet" : "I don't know what this means"}
               </GhostButton>
             </div>
-            {d.hint && f?.hint && <p className="text-sm text-muted-foreground">Hint: {f.hint}</p>}
           </div>
         );
       })}
@@ -178,50 +191,46 @@ export function MeaningFields({
   );
 }
 
-/** What you wrote next to what it means. */
-export function MeaningFeedback({
-  v,
-  draft,
-  grade,
-  f,
-}: {
-  v: Vignette;
-  draft: MeaningDraft | undefined;
-  grade: MeaningGrade | undefined;
-  f: Finding;
-}) {
+/** What you wrote for a clue, under its explanation. */
+export function YourMeaning({ draft, grade }: { draft: MeaningDraft | undefined; grade: MeaningGrade | undefined }) {
+  if (draft?.unknown) return <p className="text-sm text-muted-foreground">You marked this as not known yet.</p>;
+  if (!draft?.text) return null;
   return (
-    <FindingCard f={f} source={v.sentences[f.sentence]}>
-      {draft?.unknown ? (
-        <p className="text-sm text-muted-foreground">You marked this as not known yet.</p>
-      ) : draft?.text ? (
-        <p className="text-sm text-muted-foreground">
-          You wrote: &ldquo;{draft.text}&rdquo; {grade?.note}
-        </p>
-      ) : null}
-    </FindingCard>
+    <p className="text-sm text-muted-foreground">
+      You wrote: &ldquo;{draft.text}&rdquo; {grade?.note}
+    </p>
   );
 }
 
-/** Choices, then lock in (which stops the clock), then confidence. */
+/**
+ * Choices, then lock in (which stops the clock), then confidence. Until then you can switch answers freely and
+ * cross choices out: crossing out your pick clears it, and picking a crossed-out choice brings it back.
+ */
 export function AnswerStep({
   v,
   choice,
+  crossed,
   locked,
+  blocked,
   loading,
   failed,
   onChoose,
+  onCross,
   onLock,
   onConfidence,
   confidence,
 }: {
   v: Vignette;
   choice: number | null;
+  crossed: number[];
   locked: boolean;
+  /** Something to do before locking in, e.g. "Tap at least one line first". */
+  blocked?: string | null;
   loading: boolean;
   /** Grading failed: offer to send it again. */
   failed: boolean;
   onChoose: (i: number) => void;
+  onCross: (i: number) => void;
   onLock: () => void;
   onConfidence: (n: number) => void;
   confidence: number | null;
@@ -229,26 +238,59 @@ export function AnswerStep({
   return (
     <div className="space-y-4">
       <div className="space-y-1.5">
-        {v.choices.map((c, i) => (
-          <button
-            key={i}
-            type="button"
-            aria-pressed={choice === i}
-            disabled={locked}
-            onClick={() => onChoose(i)}
-            className={cn(
-              "w-full text-left px-3 py-2 rounded-lg border text-sm",
-              choice === i ? "border-primary bg-primary/10" : "border-border",
-              !locked && choice !== i && "hover:bg-accent"
-            )}
-          >
-            {String.fromCharCode(65 + i)}. {c}
-          </button>
-        ))}
+        {v.choices.map((c, i) => {
+          const mine = choice === i;
+          const out = crossed.includes(i);
+          const letter = String.fromCharCode(65 + i);
+          return (
+            <div key={i} className="flex items-stretch gap-1.5">
+              <button
+                type="button"
+                aria-pressed={mine}
+                disabled={locked}
+                onClick={() => onChoose(i)}
+                onKeyDown={(e) => {
+                  // Enter on the choice you've already picked locks it in, as in the other quizzes.
+                  if (e.key !== "Enter" || e.repeat || !mine || blocked) return;
+                  e.preventDefault();
+                  onLock();
+                }}
+                className={cn(
+                  "flex flex-1 min-w-32 items-start gap-2.5 text-left px-3 py-2 rounded-lg border text-sm transition-colors",
+                  mine ? "border-primary bg-primary/10 ring-1 ring-primary font-medium" : "border-border",
+                  !locked && !mine && "hover:border-foreground/40",
+                  out && "text-muted-foreground opacity-60"
+                )}
+              >
+                <span
+                  className={cn(
+                    "shrink-0 w-5 h-5 rounded-full text-xs font-medium inline-flex items-center justify-center",
+                    mine ? "bg-primary text-primary-foreground" : "border border-border"
+                  )}
+                >
+                  {letter}
+                </span>
+                <span className={cn("min-w-0 break-words", out && "line-through")}>{c}</span>
+              </button>
+              {!locked && (
+                <button
+                  type="button"
+                  aria-pressed={out}
+                  aria-label={out ? `Bring back ${letter}` : `Cross out ${letter}`}
+                  title={out ? "Bring back" : "Cross out"}
+                  onClick={() => onCross(i)}
+                  className="shrink-0 w-10 rounded-lg border border-border inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-foreground/40"
+                >
+                  {out ? <Undo2 className="w-4 h-4" /> : <X className="w-4 h-4" />}
+                </button>
+              )}
+            </div>
+          );
+        })}
       </div>
       {!locked ? (
-        <PrimaryButton disabled={choice === null} onClick={onLock}>
-          Lock in answer
+        <PrimaryButton disabled={choice === null || !!blocked} onClick={onLock}>
+          {choice === null ? "Pick an answer" : blocked || "Lock in answer"}
         </PrimaryButton>
       ) : (
         <>

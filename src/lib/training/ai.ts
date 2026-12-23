@@ -1,6 +1,7 @@
 import { slideText, slideWords, type Slide } from "./slides";
 import { extractJSON, generate, hasLLM } from "@/lib/ai/client";
 import { relabelExplanation } from "@/lib/levels/normalize";
+import { jumpsAhead, REASONING_RULES, trimJumps } from "./reasoning";
 import { difficultyRules, drawSystem, drawTarget, drawTask } from "./step1";
 import type { DiagnosticPassage, IdeaUnit } from "./passages";
 import { knownIds, recapUnits, scoreRecap, type RecapRow, type RecapUnit, type UnitStatus } from "./recap";
@@ -430,13 +431,14 @@ Return: { "score": <0-100>, "verdict": "correct" | "partial" | "incorrect", "fee
 
 // ── Clinical vignette efficiency ──
 
-/** One finding the answer turns on: what it means, and why it matters for this question. */
+/** One step of the thought process: a finding the answer turns on, and what it changes. */
 export interface Finding {
   sentence: number; // index into sentences
   finding: string; // the words in the stem
   term: string; // short name to look up or save
-  meaning: string;
-  link: string;
+  meaning: string; // what it tells you on its own
+  open: string[]; // what's still possible after this clue and the ones before it
+  link: string; // what it changes, given the earlier clues
   hint: string;
 }
 
@@ -450,6 +452,9 @@ export interface Vignette {
   relevant: number[]; // indices into sentences that matter for THIS question
   findings: Finding[]; // one per relevant sentence, in stem order
   asks: string; // what the lead-in wants, in plain words
+  diagnosis: string; // "" when the question isn't about a disease
+  conclusion: string; // from the clues to the answer
+  choiceNotes: string[]; // why each choice fits or doesn't, in the same order as choices
   oneLiner: string; // model compression
   explanation: string;
   /** The body system the app asked for (absent when you chose the topic). */
@@ -488,7 +493,7 @@ ${
 }
 The lead-in asks for ${task}.
 ${avoidTopics.length ? `The student has recently had these. Do NOT repeat any of them or write a near-copy:\n- ${avoidTopics.join("\n- ")}\n` : ""}The knowledge needed must be standard first- or second-year medical school material. The primer states it separately; the case itself must not explain it.
-"findings" has one entry for each sentence that is needed, 2 to 5 in all, in stem order. If a needed sentence holds several findings, explain them together. Explain them for a student who has not been taught this disease yet: say what the finding means before saying what it points to, and explain any term you use. Never refer to choices by letter in findings.
+${REASONING_RULES}
 Write 5 answer choices of similar length, each wrong one tempting for its own reason. Give "answer" as a 0-based index.
 
 Return:
@@ -504,20 +509,53 @@ Return:
     "sentence": <0-based index of the stem sentence it is in>,
     "finding": "<the finding, in the stem's words>",
     "term": "<short term a student could look up, under 50 characters>",
-    "meaning": "<1-2 plain sentences: what this sign, symptom, lab or history tells you is going on in the body>",
-    "link": "<1 sentence: why it matters for THIS question, and what it points to or rules out>",
-    "hint": "<a nudge toward the meaning that doesn't state it>"
+    "meaning": "<1-2 plain sentences: what it tells you on its own>",
+    "open": ["<still possible>", "..."],
+    "link": "<1-2 sentences: what it changes, given the earlier findings>",
+    "hint": "<a question that nudges the student toward the meaning without stating it>"
   }],
+  "diagnosis": "<the condition the case describes, or an empty string if there isn't one>",
+  "conclusion": "<1-3 sentences: how the findings together lead to the answer to the question>",
+  "choiceNotes": ["<for each choice, in order: 1 sentence on which finding supports it or argues against it>"],
   "oneLiner": "<the stem compressed to one sentence of what matters>",
   "explanation": "<why the answer is right and which details were noise>"
 }`;
+  const make = async () => normalizeVignette(await askJSON<unknown>(prompt, 5500), topic ? undefined : system, target.percentRight);
   // One more go if the case comes back unusable (no explained findings, bad answer index).
-  try {
-    return normalizeVignette(await askJSON<unknown>(prompt, 4500), topic ? undefined : system, target.percentRight);
-  } catch (err) {
+  const v = await make().catch((err) => {
     console.error("generateVignette: retrying", err);
-    return normalizeVignette(await askJSON<unknown>(prompt, 4500), topic ? undefined : system, target.percentRight);
+    return make();
+  });
+  return jumpsAhead(v.findings, v.diagnosis).length ? { ...v, findings: await rethink(v) } : v;
+}
+
+/** The first draft named the diagnosis before the clues did. Ask for just the thought process again. */
+async function rethink(v: Vignette): Promise<Finding[]> {
+  try {
+    const raw = await askJSON<unknown>(
+      `The thought process below jumps ahead of the evidence: a step names the diagnosis, or drops the alternatives, before the findings support it. Rewrite it.
+
+CASE:
+${v.sentences.map((s, i) => `${i}. ${s}`).join("\n")}
+QUESTION: ${v.leadIn}
+CORRECT ANSWER: ${v.choices[v.answer]}
+DIAGNOSIS: ${v.diagnosis}
+
+DRAFT: ${JSON.stringify(v.findings)}
+
+${REASONING_RULES}
+
+Keep the same sentences, in order. Return: { "findings": [{ "sentence": 0, "finding": "...", "term": "...", "meaning": "...", "open": ["..."], "link": "...", "hint": "..." }] }`,
+      3000
+    );
+    const list = Array.isArray(raw) ? raw : (raw as { findings?: unknown } | null)?.findings;
+    const again = normalizeFindings(list, v.sentences.length);
+    // The key lines must not change: they were chosen with the question.
+    if (again.length === v.findings.length && again.every((f, i) => f.sentence === v.findings[i].sentence)) return trimJumps(again, v.diagnosis);
+  } catch (err) {
+    console.error("rethink: keeping the first draft", err);
   }
+  return trimJumps(v.findings, v.diagnosis);
 }
 
 /** One finding per sentence, in stem order; entries without a real sentence or meaning are dropped. */
@@ -532,6 +570,7 @@ function normalizeFindings(raw: unknown, sentenceCount: number): Finding[] {
         finding,
         term: (String(f.term ?? "").trim() || finding).slice(0, 60),
         meaning: String(f.meaning ?? "").trim(),
+        open: (Array.isArray(f.open) ? f.open : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 8),
         link: String(f.link ?? "").trim(),
         hint: String(f.hint ?? "").trim(),
       };
@@ -564,6 +603,7 @@ export function normalizeVignette(raw: unknown, system?: string, percentRight = 
     const j = Math.floor(Math.random() * (i + 1));
     [order[i], order[j]] = [order[j], order[i]];
   }
+  const notes = (Array.isArray(o.choiceNotes) ? o.choiceNotes : []).map((c) => String(c).replace(/^\s*\(?[A-Ea-e][).:]\s+/, ""));
   const findings = normalizeFindings(o.findings, sentences.length);
   if (!findings.length) throw new Error("The vignette came back without its key findings. Try again.");
   return {
@@ -578,6 +618,10 @@ export function normalizeVignette(raw: unknown, system?: string, percentRight = 
     relevant: findings.map((f) => f.sentence),
     findings,
     asks: String(o.asks ?? ""),
+    diagnosis: String(o.diagnosis ?? "").trim(),
+    conclusion: relabelExplanation(String(o.conclusion ?? "").trim(), order),
+    // Only usable if there's one per choice; otherwise we can't tell which is which.
+    choiceNotes: notes.length === choices.length ? order.map((i) => notes[i]) : [],
     oneLiner: String(o.oneLiner ?? ""),
     explanation: relabelExplanation(String(o.explanation ?? ""), order),
   };
@@ -645,9 +689,9 @@ export async function gradeMeanings(args: {
 CASE: ${v.sentences.join(" ")}
 QUESTION: ${v.leadIn}
 
-${items.map((it, i) => `${i + 1}. FINDING: ${it.f.finding}\nMODEL MEANING: ${it.f.meaning} ${it.f.link}\nSTUDENT: """${it.text}"""`).join("\n\n")}
+${items.map((it, i) => `${i + 1}. FINDING: ${it.f.finding}\nON ITS OWN: ${it.f.meaning}\nSTILL POSSIBLE AT THIS POINT: ${it.f.open.join("; ") || "not listed"}\nWITH THE EARLIER FINDINGS: ${it.f.link}\nSTUDENT: """${it.text}"""`).join("\n\n")}
 
-Grade the idea, not the wording. 80-100: has what the finding means, or correctly says what it points to. 40-79: partly right or vague. 0-39: wrong, or only repeats the finding.
+Grade the idea, not the wording. 80-100: says what the finding means, or names reasonable possibilities for it, or correctly says how it narrows the case. Saying that a nonspecific finding could be several things is a good answer. 40-79: partly right, vague, or settles on one diagnosis when the finding still leaves several (say so in the note). 0-39: wrong, or only repeats the finding.
 Return: { "grades": [{ "n": <finding number>, "score": <0-100>, "note": "<one short sentence: what was right, or what to fix>" }] }`;
   const raw = await askJSON<unknown>(prompt, 900);
   const o = (raw ?? {}) as Record<string, unknown>;
