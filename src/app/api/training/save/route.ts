@@ -1,7 +1,8 @@
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
 import { recordAnswers } from "@/lib/levels/store";
 import type { LevelSkillId } from "@/lib/levels/skills";
-import { saveSession, type AttemptIn, type RecallIn } from "@/lib/training/store";
+import { readSpot, STEP1_SECONDS, type VignetteResult } from "@/lib/training/guided";
+import { saveSession, setVignetteSpot, type AttemptIn, type RecallIn } from "@/lib/training/store";
 
 export const dynamic = "force-dynamic";
 
@@ -22,27 +23,35 @@ export async function POST(request: Request) {
     };
     const sessionId = await saveSession(user.uid, body);
     if (body.mode === "vignette") await recordAnswers(user.uid, vignetteAnswers(body.data)).catch((e) => console.error("Level Up from vignettes failed:", e));
+    const spot = body.mode === "vignette" ? readSpot((body.data as { spot?: unknown } | undefined)?.spot) : null;
+    if (spot) await setVignetteSpot(user.uid, spot).catch((e) => console.error("Saving vignette stage failed:", e));
     return Response.json({ ok: true, sessionId });
   } catch (err) {
     return serverError(err, "Training save error");
   }
 }
 
-// Step 1 pace is about 90 seconds a question.
-const STEP1_SECONDS = 90;
+// Rows saved before guided stages have no `stage`; they were unassisted with the old steps.
+type VignetteRow = Partial<Omit<VignetteResult, "stage">> & { stage?: number };
 
-type VignetteRow = { topic?: string; correct?: boolean; seconds?: number; attention?: number; compression?: number; task?: number };
-
-/** Each Vignette Speed question moves the four Step 1 vignette skills in Level Up. */
+/**
+ * Vignette questions move the Step 1 vignette skills in Level Up, but only what you did without help:
+ * nothing from the guided stages or skipped questions, and pace only once the clock is part of the exercise.
+ */
 function vignetteAnswers(data: unknown): { skill: LevelSkillId; correct: boolean; stem: string }[] {
   const rows = ((data as { results?: VignetteRow[] } | undefined)?.results ?? []).slice(0, 30);
   return rows.flatMap((r) => {
+    if (r.skipped || (r.stage && r.stage < 3)) return [];
     const stem = `Vignette Speed: ${r.topic ?? "case"}`;
-    return [
-      { skill: "vignette_question" as const, correct: (r.task ?? 0) >= 70, stem },
-      { skill: "vignette_clues" as const, correct: (r.attention ?? 0) >= 70, stem },
-      { skill: "vignette_compress" as const, correct: (r.compression ?? 0) >= 70, stem },
-      { skill: "vignette_pace" as const, correct: !!r.correct && (r.seconds ?? Infinity) <= STEP1_SECONDS, stem },
-    ];
+    const out: { skill: LevelSkillId; correct: boolean; stem: string }[] = [];
+    if (r.stage !== 4) {
+      out.push(
+        { skill: "vignette_question", correct: (r.task ?? 0) >= 70, stem },
+        { skill: "vignette_clues", correct: (r.attention ?? 0) >= 70, stem },
+        { skill: "vignette_compress", correct: (r.compression ?? 0) >= 70, stem }
+      );
+    }
+    if (r.stage !== 3) out.push({ skill: "vignette_pace", correct: !!r.correct && (r.seconds ?? Infinity) <= STEP1_SECONDS, stem });
+    return out;
   });
 }

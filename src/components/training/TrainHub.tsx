@@ -58,7 +58,7 @@ const BLOCKS = [
     minutes: 15,
     title: "Vignette Speed",
     skill: "Clinical question speed",
-    detail: "Question first, tag what matters, compress, answer.",
+    detail: "Learn what each finding means, with help that fades, then exam pace.",
     icon: Stethoscope,
     color: "text-rose-400",
     bg: "bg-rose-500/10",

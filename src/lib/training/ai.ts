@@ -1,6 +1,7 @@
 import { slideText, slideWords, type Slide } from "./slides";
 import { extractJSON, generate, hasLLM } from "@/lib/ai/client";
 import { relabelExplanation } from "@/lib/levels/normalize";
+import { difficultyRules, drawSystem, drawTarget, drawTask } from "./step1";
 import type { DiagnosticPassage, IdeaUnit } from "./passages";
 import type { ErrorTag, SkillId } from "./skills";
 
@@ -339,6 +340,16 @@ Return: { "score": <0-100>, "verdict": "correct" | "partial" | "incorrect", "fee
 
 // ── Clinical vignette efficiency ──
 
+/** One finding the answer turns on: what it means, and why it matters for this question. */
+export interface Finding {
+  sentence: number; // index into sentences
+  finding: string; // the words in the stem
+  term: string; // short name to look up or save
+  meaning: string;
+  link: string;
+  hint: string;
+}
+
 export interface Vignette {
   topic: string;
   primer: string; // the knowledge needed, so we measure reading not recall
@@ -347,61 +358,47 @@ export interface Vignette {
   choices: string[];
   answer: number;
   relevant: number[]; // indices into sentences that matter for THIS question
+  findings: Finding[]; // one per relevant sentence, in stem order
+  asks: string; // what the lead-in wants, in plain words
   oneLiner: string; // model compression
   explanation: string;
   /** The body system the app asked for (absent when you chose the topic). */
   system?: string;
+  /** Written to be about as hard as a question this share of Step 1 examinees get right. A target, not a measurement. */
+  percentRight: number;
 }
 
-// Body systems and question types to rotate through, so a block doesn't keep landing on the same few classics.
-const VIGNETTE_SYSTEMS = [
-  "cardiovascular", "respiratory", "renal and urinary", "gastrointestinal", "hepatobiliary and pancreas",
-  "endocrine", "reproductive and obstetrics", "musculoskeletal and rheumatology", "skin", "nervous system",
-  "psychiatry and behavioral science", "hematology and oncology", "immunology", "infectious disease and microbiology",
-  "pharmacology and adverse effects", "genetics and biochemistry", "biostatistics, epidemiology and ethics", "pediatrics",
-];
-const VIGNETTE_TASKS = [
-  "the most likely diagnosis",
-  "the underlying mechanism or pathophysiology",
-  "the most likely lab, imaging or biopsy finding",
-  "the best next step in management",
-  "the mechanism of action or adverse effect of the indicated drug",
-  "the location of the lesion or the structure involved",
-  "a risk factor or cause",
-  "an expected complication",
-];
-const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
-
 /**
- * One vignette. The app chooses the body system and the kind of question, avoiding the systems and topics you've
+ * One vignette. The app chooses the body system and the kind of question in Step 1's proportions, avoiding the systems and topics you've
  * had recently (pass them in `avoid`, including the one on screen now), so questions don't repeat.
  * Answer choices are shuffled here, since models put the right answer in the same spot far too often.
  */
 export async function generateVignette(args: {
-  level: number; // 1–5: controls length & distractor load
+  level: number; // 1–5: from the easiest Step 1 questions to the real mix (see step1.ts)
   topic?: string;
   avoidTopics?: string[];
   avoidSystems?: string[];
 }): Promise<Vignette> {
   const level = Math.max(1, Math.min(5, Math.round(Number(args.level) || 1)));
-  const sentenceCount = 4 + level * 2; // 6 .. 14
+  const target = drawTarget(level);
   const avoidTopics = (Array.isArray(args.avoidTopics) ? args.avoidTopics : []).map(String).filter(Boolean).slice(-40);
-  const avoidSystems = new Set((Array.isArray(args.avoidSystems) ? args.avoidSystems : []).map(String));
-  const fresh = VIGNETTE_SYSTEMS.filter((s) => !avoidSystems.has(s));
-  const system = pick(fresh.length ? fresh : VIGNETTE_SYSTEMS);
-  const task = pick(VIGNETTE_TASKS);
+  const system = drawSystem(new Set((Array.isArray(args.avoidSystems) ? args.avoidSystems : []).map(String)));
   const topic = String(args.topic ?? "").trim().slice(0, 120);
+  const task = drawTask(topic ? "" : system);
   const prompt = `Write one original USMLE Step 1 style clinical vignette for reading-efficiency training.
 
-Difficulty level ${level}/5: about ${sentenceCount} sentences in the stem, with more irrelevant-but-realistic details (vitals, meds, social history) at higher levels.
+Difficulty: about ${target.percentRight}% of students taking Step 1 should get it right. ${difficultyRules(target.percentRight)}
+Make it hard only through the reasoning. Never use obscure facts, trick wording, vague terms or missing information.
+Case length: about ${target.words} words before the question, one fact or closely linked group of facts per sentence. Follow the usual order, leaving out what isn't needed: age and sex, setting, complaint and how long, history, examination, test results. A few realistic background details are fine; don't pad or mislead.
+Give normal ranges beside any lab value a student wouldn't be expected to know.
 ${
   topic
     ? `The student chose the topic "${topic}". Stay within it, but pick a specific condition and angle they haven't had.`
-    : `Body system: ${system}. Choose a specific condition in it that is commonly tested on Step 1, not always the most famous one.`
+    : `Body system: ${system}. Choose a specific condition in it that is commonly tested on Step 1, not always the most famous one. If this isn't a disease area, write a realistic scenario in it instead.`
 }
 The lead-in asks for ${task}.
-${avoidTopics.length ? `The student has recently had these. Do NOT repeat any of them or write a near-copy:\n- ${avoidTopics.join("\n- ")}\n` : ""}The knowledge needed should be standard and given in the primer, so the test measures reading, filtering and question interpretation, not memory.
-Only a minority of sentences should be needed to answer.
+${avoidTopics.length ? `The student has recently had these. Do NOT repeat any of them or write a near-copy:\n- ${avoidTopics.join("\n- ")}\n` : ""}The knowledge needed must be standard first- or second-year medical school material. The primer states it separately; the case itself must not explain it.
+"findings" has one entry for each sentence that is needed, 2 to 5 in all, in stem order. If a needed sentence holds several findings, explain them together. Explain them for a student who has not been taught this disease yet: say what the finding means before saying what it points to, and explain any term you use. Never refer to choices by letter in findings.
 Write 5 answer choices of similar length, each wrong one tempting for its own reason. Give "answer" as a 0-based index.
 
 Return:
@@ -412,16 +409,53 @@ Return:
   "leadIn": "<the question being asked>",
   "choices": ["A text", "B text", "C text", "D text", "E text"],
   "answer": <index 0-4>,
-  "relevant": [<indices of sentences needed>],
+  "asks": "<one plain sentence: what kind of answer the question wants, and so what to look for in the case. Don't give the answer away>",
+  "findings": [{
+    "sentence": <0-based index of the stem sentence it is in>,
+    "finding": "<the finding, in the stem's words>",
+    "term": "<short term a student could look up, under 50 characters>",
+    "meaning": "<1-2 plain sentences: what this sign, symptom, lab or history tells you is going on in the body>",
+    "link": "<1 sentence: why it matters for THIS question, and what it points to or rules out>",
+    "hint": "<a nudge toward the meaning that doesn't state it>"
+  }],
   "oneLiner": "<the stem compressed to one sentence of what matters>",
   "explanation": "<why the answer is right and which details were noise>"
 }`;
-  const raw = await askJSON<Record<string, unknown>>(prompt, 3000);
-  return normalizeVignette(raw, topic ? undefined : system);
+  // One more go if the case comes back unusable (no explained findings, bad answer index).
+  try {
+    return normalizeVignette(await askJSON<unknown>(prompt, 4500), topic ? undefined : system, target.percentRight);
+  } catch (err) {
+    console.error("generateVignette: retrying", err);
+    return normalizeVignette(await askJSON<unknown>(prompt, 4500), topic ? undefined : system, target.percentRight);
+  }
+}
+
+/** One finding per sentence, in stem order; entries without a real sentence or meaning are dropped. */
+function normalizeFindings(raw: unknown, sentenceCount: number): Finding[] {
+  const seen = new Set<number>();
+  return (Array.isArray(raw) ? raw : [])
+    .map((x) => {
+      const f = (x ?? {}) as Record<string, unknown>;
+      const finding = String(f.finding ?? "").trim();
+      return {
+        sentence: f.sentence === null || f.sentence === "" ? NaN : Number(f.sentence),
+        finding,
+        term: (String(f.term ?? "").trim() || finding).slice(0, 60),
+        meaning: String(f.meaning ?? "").trim(),
+        link: String(f.link ?? "").trim(),
+        hint: String(f.hint ?? "").trim(),
+      };
+    })
+    .filter((f) => {
+      const ok = Number.isInteger(f.sentence) && f.sentence >= 0 && f.sentence < sentenceCount && f.finding && f.meaning && !seen.has(f.sentence);
+      if (ok) seen.add(f.sentence);
+      return ok;
+    })
+    .sort((a, b) => a.sentence - b.sentence);
 }
 
 /** Accept the shapes models return, then shuffle the choices and fix the explanation's letters to match. */
-export function normalizeVignette(raw: unknown, system?: string): Vignette {
+export function normalizeVignette(raw: unknown, system?: string, percentRight = 0): Vignette {
   let o = (raw ?? {}) as Record<string, unknown>;
   if (Array.isArray(raw)) o = (raw[0] ?? {}) as Record<string, unknown>;
   else if (o.vignette && typeof o.vignette === "object") o = o.vignette as Record<string, unknown>;
@@ -440,16 +474,20 @@ export function normalizeVignette(raw: unknown, system?: string): Vignette {
     const j = Math.floor(Math.random() * (i + 1));
     [order[i], order[j]] = [order[j], order[i]];
   }
-  const relevant = (Array.isArray(o.relevant) ? o.relevant : []).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < sentences.length);
+  const findings = normalizeFindings(o.findings, sentences.length);
+  if (!findings.length) throw new Error("The vignette came back without its key findings. Try again.");
   return {
     topic: String(o.topic ?? "Clinical vignette").slice(0, 160),
     system,
+    percentRight,
     primer: String(o.primer ?? ""),
     sentences,
     leadIn: String(o.leadIn ?? o.question ?? ""),
     choices: order.map((i) => choices[i]),
     answer: order.indexOf(answer),
-    relevant,
+    relevant: findings.map((f) => f.sentence),
+    findings,
+    asks: String(o.asks ?? ""),
     oneLiner: String(o.oneLiner ?? ""),
     explanation: relabelExplanation(String(o.explanation ?? ""), order),
   };
@@ -492,6 +530,44 @@ Return: { "taskScore": <0-100>, "taskFeedback": "<1 sentence on the restatement>
     compressFeedback,
     feedback: [taskFeedback, compressFeedback].filter(Boolean).join(" "),
   };
+}
+
+export interface MeaningGrade {
+  sentence: number;
+  score: number; // 0–100
+  note: string;
+}
+
+/** Grade what the student says each finding means. Lines that aren't key findings are ignored. */
+export async function gradeMeanings(args: {
+  vignette: Vignette;
+  answers: { sentence: number; text: string }[];
+}): Promise<{ grades: MeaningGrade[] }> {
+  const v = args.vignette;
+  const items = (Array.isArray(args.answers) ? args.answers : []).flatMap((a) => {
+    const f = v.findings.find((x) => x.sentence === Number(a.sentence));
+    const text = String(a.text ?? "").trim();
+    return f && text ? [{ f, text: text.slice(0, 500) }] : [];
+  });
+  if (!items.length) return { grades: [] };
+  const prompt = `A medical student is learning to say what findings in a clinical case mean. Grade each answer.
+
+CASE: ${v.sentences.join(" ")}
+QUESTION: ${v.leadIn}
+
+${items.map((it, i) => `${i + 1}. FINDING: ${it.f.finding}\nMODEL MEANING: ${it.f.meaning} ${it.f.link}\nSTUDENT: """${it.text}"""`).join("\n\n")}
+
+Grade the idea, not the wording. 80-100: has what the finding means, or correctly says what it points to. 40-79: partly right or vague. 0-39: wrong, or only repeats the finding.
+Return: { "grades": [{ "n": <finding number>, "score": <0-100>, "note": "<one short sentence: what was right, or what to fix>" }] }`;
+  const raw = await askJSON<unknown>(prompt, 900);
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const list = (Array.isArray(raw) ? raw : Array.isArray(o.grades) ? o.grades : []) as Record<string, unknown>[];
+  const grades = items.map((it, i) => {
+    const g = list.find((x) => Number(x?.n) === i + 1) ?? (list.length === items.length ? list[i] : undefined);
+    if (!g || !Number.isFinite(Number(g.score))) throw new Error("The AI didn't grade every finding. Try again.");
+    return { sentence: it.f.sentence, score: Math.max(0, Math.min(100, Math.round(Number(g.score)))), note: String(g.note ?? "") };
+  });
+  return { grades };
 }
 
 function dedupeTags(tags: unknown): ErrorTag[] {

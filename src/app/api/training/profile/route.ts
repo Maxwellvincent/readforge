@@ -1,6 +1,6 @@
 import { hintsAllowed, SKILLS, type SkillId } from "@/lib/training/skills";
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
-import { firstSessionStart, listAttempts, listDueRecall } from "@/lib/training/store";
+import { firstSessionStart, getVignetteSpot, listAttempts, listDueRecall } from "@/lib/training/store";
 
 export const dynamic = "force-dynamic";
 
@@ -10,12 +10,13 @@ export async function GET() {
   const { user } = await requireUser();
   if (!user) return unauthorized();
 
-  let attempts, dueItems, firstStart;
+  let attempts, dueItems, firstStart, vignetteSpot;
   try {
-    [attempts, dueItems, firstStart] = await Promise.all([
+    [attempts, dueItems, firstStart, vignetteSpot] = await Promise.all([
       listAttempts(user.uid, 400),
       listDueRecall(user.uid, 100),
       firstSessionStart(user.uid),
+      getVignetteSpot(user.uid),
     ]);
   } catch (err) {
     return serverError(err, "Training profile error");
@@ -41,6 +42,7 @@ export async function GET() {
   return Response.json({
     hints,
     vignetteLevel,
+    vignetteSpot,
     dueRecall: dueItems.length,
     firstSessionAt: firstStart,
     pilotWeek: firstStart
