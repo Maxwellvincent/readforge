@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, ImageOff, Maximize2, Minimize2 } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ImageOff, Maximize2, Minimize2 } from "lucide-react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { getPdf, savePdf } from "@/lib/training/slideStore";
 import { cn } from "@/lib/utils";
@@ -37,6 +37,9 @@ export function SlideViewer({
   visual,
   large,
   onToggleLarge,
+  index,
+  onIndex,
+  seen,
 }: {
   lectureId: string | null;
   file: Blob | null;
@@ -44,11 +47,31 @@ export function SlideViewer({
   visual?: number[];
   large?: boolean;
   onToggleLarge?: () => void;
+  /** Controlled position (0-based) in `slides`; uncontrolled if left out. */
+  index?: number;
+  onIndex?: (i: number) => void;
+  /** Positions already viewed, shown with a tick. */
+  seen?: Set<number>;
 }) {
   const [doc, setDoc] = useState<PDFDocumentProxy | null | "loading">("loading");
-  const [at, setAt] = useState(0);
+  const [ownAt, setOwnAt] = useState(0);
+  const at = index ?? ownAt;
+  const setAt = (f: (a: number) => number) => {
+    const n = f(at);
+    if (onIndex) onIndex(n);
+    else setOwnAt(n);
+  };
   const [version, setVersion] = useState(0);
   const canvas = useRef<HTMLCanvasElement>(null);
+  // Re-draw sharp when the space changes (menu collapsed, "Slide only", window resized).
+  const [boxWidth, setBoxWidth] = useState(0);
+  useEffect(() => {
+    const box = canvas.current?.parentElement;
+    if (!box) return;
+    const ro = new ResizeObserver(([e]) => setBoxWidth(Math.round(e.contentRect.width / 40) * 40));
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [doc]);
   const key = lectureId ?? "unsaved";
   const page = slides[Math.min(at, slides.length - 1)];
 
@@ -84,7 +107,7 @@ export function SlideViewer({
       live = false;
       task?.cancel();
     };
-  }, [doc, page, large]);
+  }, [doc, page, large, boxWidth]);
 
   if (!slides.length) return null;
 
@@ -122,7 +145,7 @@ export function SlideViewer({
         {doc === "loading" && <p className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">Loading slide…</p>}
         <canvas ref={canvas} className="block w-full h-auto" aria-label={`Slide ${page}`} />
       </div>
-      <div className="flex items-center justify-between text-sm text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <div className="flex items-center gap-1">
           <button
             onClick={() => setAt((a) => Math.max(0, a - 1))}
@@ -130,26 +153,43 @@ export function SlideViewer({
             aria-label="Previous slide"
             className="p-1.5 rounded-lg hover:bg-muted disabled:opacity-30"
           >
-            <ChevronLeft className="w-4 h-4" />
+            <ChevronLeft className="w-5 h-5" />
           </button>
-          <span>
-            Slide {page} · {at + 1} of {slides.length}
-          </span>
+          {/* One pill per slide, so you can see at a glance how many there are and which you've looked at. */}
+          {slides.map((n, i) => (
+            <button
+              key={n}
+              onClick={() => setAt(() => i)}
+              aria-label={`Slide ${n}`}
+              className={cn(
+                "min-w-9 h-8 px-2 rounded-lg border text-xs font-medium flex items-center justify-center gap-1",
+                i === at ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:bg-muted"
+              )}
+            >
+              {seen?.has(i) && i !== at && <Check className="w-3 h-3 text-emerald-500" />}
+              {n}
+            </button>
+          ))}
           <button
             onClick={() => setAt((a) => Math.min(slides.length - 1, a + 1))}
             disabled={at >= slides.length - 1}
             aria-label="Next slide"
             className="p-1.5 rounded-lg hover:bg-muted disabled:opacity-30"
           >
-            <ChevronRight className="w-4 h-4" />
+            <ChevronRight className="w-5 h-5" />
           </button>
         </div>
-        {onToggleLarge && (
-          <button onClick={onToggleLarge} className={cn("flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-muted")}>
-            {large ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-            {large ? "Smaller" : "Bigger"}
-          </button>
-        )}
+        <div className="flex items-center gap-2 text-muted-foreground">
+          <span className="font-medium text-foreground">
+            Slide {at + 1} of {slides.length}
+          </span>
+          {onToggleLarge && (
+            <button onClick={onToggleLarge} className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-muted">
+              {large ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              {large ? "Show slide text" : "Hide text"}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

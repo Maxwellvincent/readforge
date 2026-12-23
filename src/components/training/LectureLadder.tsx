@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { GraduationCap, Eye, Lightbulb, Upload, CheckCircle2, Zap, Layers, AlertTriangle, Trash2 } from "lucide-react";
+import { GraduationCap, Eye, Lightbulb, Upload, CheckCircle2, Zap, Layers, AlertTriangle, Trash2, Pencil, Check } from "lucide-react";
 import type { AnswerGrade, Ladder, LectureSection, RecallGrade } from "@/lib/training/ai";
 import type { Lecture, LectureSummary } from "@/lib/training/lectures";
 import { sectionForAI } from "@/lib/training/slides";
-import { deletePdf, savePdf } from "@/lib/training/slideStore";
+import { deletePdf, getPdf, savePdf } from "@/lib/training/slideStore";
 import { LectureText, SlideViewer } from "./lecture/SlideViewer";
 import { SKILLS, wordCount, wpm, type Domain, type ErrorTag } from "@/lib/training/skills";
 import { cn } from "@/lib/utils";
@@ -73,13 +73,33 @@ export function LectureLadder() {
   const autoTitle = useRef("");
   // The PDF just uploaded (also kept in this browser for later), and whether the lecture was split slide by slide.
   const [pdfFile, setPdfFile] = useState<Blob | null>(null);
-  const [slideCount, setSlideCount] = useState<number | null>(null);
-  const [bigSlides, setBigSlides] = useState(false);
+  const [, setSlideCount] = useState<number | null>(null);
+  // Slide text is hidden by default so the slide is the focus; open it when you need it. Remembered.
+  const [bigSlides, setBigSlides] = useState(true);
+  useEffect(() => {
+    if (localStorage.getItem("readforge:lecture-show-text") === "1") setBigSlides(false); // eslint-disable-line react-hooks/set-state-in-effect
+  }, []);
+  const toggleText = () =>
+    setBigSlides((b) => {
+      localStorage.setItem("readforge:lecture-show-text", b ? "1" : "0");
+      return !b;
+    });
+  // Which slide of the section is showing, and which ones you've looked at (all of them before answering).
+  const [slideAt, setSlideAt] = useState(0);
+  const [seenSlides, setSeenSlides] = useState<Set<number>>(new Set([0]));
+  const goSlide = (i: number) => {
+    setSlideAt(i);
+    setSeenSlides((s) => new Set(s).add(i));
+  };
   const [redoing, setRedoing] = useState(false);
   const session = useStopwatch(phase !== "setup" && phase !== "sections");
   const reading = useStopwatch(phase === "read");
 
   const section = sections[current];
+  const hasSlides = !!section?.slides?.length;
+  const slideCountHere = section?.slides?.length ?? 0;
+  const unseen = hasSlides ? slideCountHere - [...seenSlides].filter((i) => i < slideCountHere).length : 0;
+  const slidePart = (i: number) => section?.parts?.[i] ?? section?.text ?? "";
   const items = !ladder
     ? []
     : sectionMode === "quick"
@@ -206,6 +226,8 @@ export function LectureLadder() {
     setGrade(null);
     setAnswer("");
     setHintsShown(0);
+    setSlideAt(0);
+    setSeenSlides(new Set([0]));
     reading.reset();
     if (reuse) {
       // Going deeper on a section just read: skip straight to the questions.
@@ -322,7 +344,7 @@ export function LectureLadder() {
   }
 
   return (
-    <div className={cn("p-8 mx-auto", phase === "read" && section?.slides?.length ? "max-w-6xl" : "max-w-3xl")}>
+    <div className={cn("mx-auto", hasSlides && (phase === "read" || phase === "ladder") ? "px-6 py-6 max-w-[1800px]" : "p-8 max-w-3xl")}>
       <PageHeader
         title="Lecture Ladder"
         subtitle="Quick pass (3 steps) for whole lectures: plain words → why → rebuild it closed-book. Full ladder (7 levels) for the sections you miss."
@@ -382,6 +404,13 @@ export function LectureLadder() {
 
       {(phase === "sections" || phase === "done") && (
         <div className="space-y-3">
+          <LectureTitle
+            title={lectureTitle}
+            onSave={(t) => {
+              setLectureTitle(t);
+              if (lectureId) void api("/api/training/lectures", { action: "rename", id: lectureId, title: t }).catch(() => {});
+            }}
+          />
           {phase === "done" && (
             <Panel className="border-emerald-500/30">
               <p className="font-semibold flex items-center gap-2">
@@ -433,24 +462,40 @@ export function LectureLadder() {
             Quick pass the whole lecture, then go deeper only where it says something didn&apos;t land.
             {lectureId && " Your progress is saved, so you can leave and continue later."}
           </p>
-          {lectureId && !slideCount && !sections.some((s) => s.slides?.length) && (
+          {lectureId && !sections.some((s) => s.parts?.length) && (
             <Panel className="border-amber-500/30 space-y-2">
               <p className="text-sm">
-                This lecture was split before the app kept slide titles, bullets and the slides themselves, so some sections may
-                read as cut off. Upload its PDF again to redo it. Your progress on it starts over.
+                {sections.some((s) => s.slides?.length)
+                  ? "This lecture was split before the app learned to read tables and two-column slides in order, so some text may be jumbled."
+                  : "This lecture was split before the app kept slide titles, bullets and the slides themselves, so some sections may read as cut off."}{" "}
+                Redo it to fix that. Your progress on it starts over.
               </p>
-              <label className={cn("inline-flex items-center gap-2 text-sm text-primary cursor-pointer hover:underline", redoing && "opacity-50 pointer-events-none")}>
-                <Upload className="w-4 h-4" /> {redoing ? "Redoing…" : "Choose the lecture PDF"}
-                <input
-                  type="file"
-                  accept=".pdf"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void redoFromPdf(f);
-                  }}
-                />
-              </label>
+              <div className={cn("flex flex-wrap items-center gap-4 text-sm", redoing && "opacity-50 pointer-events-none")}>
+                {sections.some((s) => s.slides?.length) && (
+                  <button
+                    className="inline-flex items-center gap-2 text-primary hover:underline"
+                    onClick={async () => {
+                      const blob = await getPdf(lectureId);
+                      if (blob) void redoFromPdf(new File([blob], "lecture.pdf", { type: "application/pdf" }));
+                      else setError("The PDF isn't saved on this device. Choose it below.");
+                    }}
+                  >
+                    <Layers className="w-4 h-4" /> {redoing ? "Redoing…" : "Redo with the PDF saved on this device"}
+                  </button>
+                )}
+                <label className="inline-flex items-center gap-2 text-primary cursor-pointer hover:underline">
+                  <Upload className="w-4 h-4" /> Choose the lecture PDF
+                  <input
+                    type="file"
+                    accept=".pdf"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void redoFromPdf(f);
+                    }}
+                  />
+                </label>
+              </div>
               <ErrorBox message={error} />
             </Panel>
           )}
@@ -484,34 +529,67 @@ export function LectureLadder() {
         </div>
       )}
 
-      {phase === "read" && section && (
+      {phase === "read" && section && !hasSlides && (
         <Panel>
           <div className="flex items-center justify-between mb-4">
             <p className="font-semibold">{section.title}</p>
             <span className="font-mono text-sm">{fmt(reading.seconds)}</span>
           </div>
           <span hidden data-capture-source={lectureTitle || "Lecture"} />
-          {section.slides?.length ? (
-            <div className={cn("grid gap-6", bigSlides ? "grid-cols-1" : "lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]")}>
-              <div className={cn(!bigSlides && "lg:sticky lg:top-4 self-start")}>
-                <SlideViewer
-                  lectureId={lectureId}
-                  file={pdfFile}
-                  slides={section.slides}
-                  visual={section.visual}
-                  large={bigSlides}
-                  onToggleLarge={() => setBigSlides((b) => !b)}
-                />
-              </div>
-              <LectureText text={section.text} className="reading" />
-            </div>
-          ) : (
-            <LectureText text={section.text} className="reading" />
-          )}
+          <LectureText text={section.text} className="reading" />
           <PrimaryButton className="mt-6" onClick={doneReading}>
             Done reading
           </PrimaryButton>
         </Panel>
+      )}
+
+      {phase === "read" && section && hasSlides && (
+        <div className="space-y-4">
+          <span hidden data-capture-source={lectureTitle || "Lecture"} />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-lg font-semibold">{section.title}</p>
+            <div className="flex items-center gap-4">
+              <span className="font-mono text-sm">{fmt(reading.seconds)}</span>
+              <PrimaryButton onClick={doneReading} disabled={unseen > 0}>
+                {unseen > 0 ? `Look at all ${slideCountHere} slides first (${unseen} left)` : "Done reading"}
+              </PrimaryButton>
+            </div>
+          </div>
+          <div className={cn("grid gap-6 items-start", !bigSlides && "xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]")}>
+            <Panel className="p-4">
+              <SlideViewer
+                lectureId={lectureId}
+                file={pdfFile}
+                slides={section.slides!}
+                visual={section.visual}
+                large={bigSlides}
+                onToggleLarge={toggleText}
+                index={slideAt}
+                onIndex={goSlide}
+                seen={seenSlides}
+              />
+            </Panel>
+            {!bigSlides && (
+              <Panel className="xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] overflow-y-auto">
+                <p className="text-xs uppercase tracking-wider text-muted-foreground mb-3">
+                  Text from slide {section.slides![slideAt]}
+                </p>
+                <LectureText text={slidePart(slideAt) || "(No text on this slide; it's all in the picture.)"} className="reading" />
+                {section.parts && (
+                  <details className="mt-5 text-sm">
+                    <summary className="cursor-pointer text-muted-foreground">All the text in this section</summary>
+                    <LectureText text={section.text} className="mt-3 text-sm leading-7" />
+                  </details>
+                )}
+              </Panel>
+            )}
+          </div>
+          {unseen > 0 && (
+            <p className="text-sm text-muted-foreground">
+              This section has {slideCountHere} slides. The questions cover all of them, so flip through each one before you start.
+            </p>
+          )}
+        </div>
       )}
 
       {phase === "ladder" && section && (
@@ -532,6 +610,7 @@ export function LectureLadder() {
               <p className="text-sm text-muted-foreground">{error ?? "Building your ladder…"}</p>
             </Panel>
           ) : (
+            <div className={cn(hasSlides && "grid gap-6 items-start xl:grid-cols-2")}>
             <Panel className="space-y-4">
               <div>
                 <p className="text-xs uppercase tracking-wider text-sky-400">
@@ -548,11 +627,10 @@ export function LectureLadder() {
                       setPeeking(!peeking);
                     }}
                   >
-                    <Eye className="w-4 h-4" /> {peeking ? "Hide text" : "Look back at text"}
+                    <Eye className="w-4 h-4" /> {peeking ? (hasSlides ? "Hide slides" : "Hide text") : hasSlides ? "Look back at the slides" : "Look back at text"}
                   </GhostButton>
-                  {peeking && (
-                    <div className="mt-3 bg-muted/30 rounded-xl p-4 space-y-4">
-                      {!!section.slides?.length && <SlideViewer lectureId={lectureId} file={pdfFile} slides={section.slides} visual={section.visual} />}
+                  {peeking && !hasSlides && (
+                    <div className="mt-3 bg-muted/30 rounded-xl p-4">
                       <LectureText text={section.text} className="text-sm leading-7" />
                     </div>
                   )}
@@ -604,9 +682,84 @@ export function LectureLadder() {
                 </div>
               )}
             </Panel>
+            {hasSlides && (
+              <div className="xl:sticky xl:top-4">
+                {isReconstruction ? (
+                  <Panel className="text-sm text-muted-foreground">
+                    Slides locked for this step. Rebuild all {slideCountHere} slides of this section from memory.
+                  </Panel>
+                ) : peeking ? (
+                  <Panel className="p-4 space-y-4">
+                    <SlideViewer
+                      lectureId={lectureId}
+                      file={pdfFile}
+                      slides={section.slides!}
+                      visual={section.visual}
+                      index={slideAt}
+                      onIndex={goSlide}
+                      seen={seenSlides}
+                    />
+                    <details className="text-sm">
+                      <summary className="cursor-pointer text-muted-foreground">Text from this slide</summary>
+                      <LectureText text={slidePart(slideAt)} className="mt-2 text-sm leading-7" />
+                    </details>
+                  </Panel>
+                ) : (
+                  <Panel className="text-sm text-muted-foreground">
+                    Slides hidden. Answer from memory first; &ldquo;Look back at the slides&rdquo; shows them here (it counts as a peek).
+                  </Panel>
+                )}
+              </div>
+            )}
+            </div>
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** A lecture's name with a pencil to rename it. */
+function LectureTitle({ title, onSave, compact }: { title: string; onSave: (t: string) => void; compact?: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(title);
+  const save = () => {
+    const t = draft.trim();
+    if (t && t !== title) onSave(t);
+    setEditing(false);
+  };
+  if (editing)
+    return (
+      <div className="flex items-center gap-2">
+        <input
+          autoFocus
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save();
+            if (e.key === "Escape") setEditing(false);
+          }}
+          className={cn("flex-1 min-w-0 rounded-lg border border-border bg-background px-2 py-1", compact ? "text-sm" : "text-lg font-semibold")}
+        />
+        <button onClick={save} aria-label="Save name" className="p-1.5 rounded-lg hover:bg-muted">
+          <Check className="w-4 h-4 text-emerald-500" />
+        </button>
+      </div>
+    );
+  return (
+    <div className="flex items-center gap-1.5 min-w-0">
+      <p className={cn("truncate", compact ? "font-medium" : "text-lg font-semibold")}>{title || "Lecture"}</p>
+      <button
+        onClick={() => {
+          setDraft(title);
+          setEditing(true);
+        }}
+        aria-label="Rename lecture"
+        title="Rename"
+        className="p-1 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground shrink-0"
+      >
+        <Pencil className="w-3.5 h-3.5" />
+      </button>
     </div>
   );
 }
@@ -691,7 +844,14 @@ function SavedLectures({ onOpen }: { onOpen: (id: string) => void }) {
         {slice.map((l) => (
           <div key={l.id} className="flex items-center gap-3 py-2.5">
             <div className="min-w-0 flex-1">
-              <p className="font-medium truncate">{l.title}</p>
+              <LectureTitle
+                compact
+                title={l.title}
+                onSave={(t) => {
+                  setLectures((ls) => (ls ?? []).map((x) => (x.id === l.id ? { ...x, title: t } : x)));
+                  void api("/api/training/lectures", { action: "rename", id: l.id, title: t }).catch(() => {});
+                }}
+              />
               <div className="flex items-center gap-2 mt-1">
                 <div className="h-1.5 w-28 rounded-full bg-muted overflow-hidden">
                   <div className="h-full bg-sky-500" style={{ width: `${Math.round((l.done.length / Math.max(1, l.sectionCount)) * 100)}%` }} />
