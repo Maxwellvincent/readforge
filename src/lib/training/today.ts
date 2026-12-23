@@ -4,6 +4,7 @@ import { Timestamp } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
 import { listBooks } from "@/lib/books/store";
 import { listRoots } from "@/lib/vocab/roots";
+import { isExtraRoot } from "@/lib/vocab/shared";
 import { listWords } from "@/lib/vocab/store";
 import { listDueRecall } from "./store";
 import { listLectures } from "./lectures";
@@ -72,7 +73,7 @@ export async function todayData(uid: string): Promise<TodayData> {
     due: {
       recall: recall.length,
       words: words.filter(isDue).length,
-      roots: (roots as { mastered?: boolean; dueAt?: string }[]).filter(isDue).length,
+      roots: roots.filter((r) => isDue(r) && !isExtraRoot(r, now)).length,
     },
     activity,
     openLecture: open ? { id: open.id, title: open.title, done: open.done.length, total: open.sectionCount } : null,

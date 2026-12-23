@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { TextSize } from "./TextSize";
+import { TrailTracker } from "./BackLink";
 
 // Select-to-save-word and highlighting on every page; loaded after the page so it never slows it down.
 const WordCapture = dynamic(() => import("@/components/training/WordCapture").then((m) => m.WordCapture), { ssr: false });
@@ -147,6 +148,7 @@ export function Sidebar() {
         </button>
       </div>
       <WordCapture />
+      <TrailTracker />
     </aside>
   );
 }

@@ -12,6 +12,7 @@ export interface SkillState {
   placed: boolean;
   masteredAt: string | null;
   updatedAt: string;
+  practicedAt?: string; // last answered or placed in Level Up itself; updatedAt also moves with drills and vignettes
   recent: string[]; // recent question stems, to avoid repeats
   rule?: number; // score rule this score was earned under; missing = the first one
   prior?: { score: number; best: number; masteredAt: string | null }; // before a re-score
@@ -73,7 +74,7 @@ export async function getState(uid: string, skill: LevelSkillId): Promise<SkillS
   return d.exists ? { ...blank(skill), ...(d.data() as SkillState) } : blank(skill);
 }
 
-async function applyAnswer(uid: string, skill: LevelSkillId, correct: boolean, stem: string): Promise<SkillState> {
+async function applyAnswer(uid: string, skill: LevelSkillId, correct: boolean, stem: string, practice = false): Promise<SkillState> {
   const s = await getState(uid, skill);
   const score = nextScore(s.score, correct);
   const now = new Date().toISOString();
@@ -86,14 +87,16 @@ async function applyAnswer(uid: string, skill: LevelSkillId, correct: boolean, s
     best: Math.max(s.best, score),
     masteredAt: s.masteredAt ?? (score >= MASTERED ? now : null),
     updatedAt: now,
+    ...(practice ? { practicedAt: now } : {}),
     recent: [...s.recent, stem.slice(0, 120)].slice(-25),
   };
   await col(uid).doc(skill).set(next);
   return next;
 }
 
-export async function recordAnswer(uid: string, skill: LevelSkillId, correct: boolean, stem: string): Promise<SkillState> {
-  const next = await applyAnswer(uid, skill, correct, stem);
+/** `practice`: answered in Level Up itself, which is what ticks it off today's list. */
+export async function recordAnswer(uid: string, skill: LevelSkillId, correct: boolean, stem: string, practice = false): Promise<SkillState> {
+  const next = await applyAnswer(uid, skill, correct, stem, practice);
   await snapshot(uid);
   return next;
 }
@@ -110,7 +113,7 @@ export async function recordPlacement(uid: string, results: { skill: LevelSkillI
   for (const r of results) {
     const s = await getState(uid, r.skill);
     const score = placementScore(r.easy, r.hard);
-    batch.set(col(uid).doc(r.skill), { ...s, score: Math.max(s.score, score), best: Math.max(s.best, score), placed: true, updatedAt: now });
+    batch.set(col(uid).doc(r.skill), { ...s, score: Math.max(s.score, score), best: Math.max(s.best, score), placed: true, updatedAt: now, practicedAt: now });
   }
   await batch.commit();
   await snapshot(uid);

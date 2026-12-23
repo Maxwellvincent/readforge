@@ -5,6 +5,8 @@ import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianG
 import type { MeaningGrade, Vignette } from "@/lib/training/ai";
 import { longestStep, paceSeconds, STEP1_SECONDS, type VignetteResult } from "@/lib/training/guided";
 import { cn } from "@/lib/utils";
+import { withToday } from "@/lib/training/plan";
+import { NextOnToday, useFromToday } from "../NextOnToday";
 import { fmt, GhostButton, Panel, ScorePill } from "../shared";
 import { MeaningFeedback, type MeaningDraft } from "./steps";
 
@@ -199,6 +201,7 @@ function TimeBreakdown({ r }: { r: VignetteResult }) {
 
 /** Reading misses and knowledge gaps side by side: they need different work. */
 export function BlockSummary({ results }: { results: VignetteResult[] }) {
+  const fromToday = useFromToday();
   const done = results.filter((r) => !r.skipped);
   const skipped = results.length - done.length;
   const scored = done.filter((r) => r.stage >= 3);
@@ -265,9 +268,10 @@ export function BlockSummary({ results }: { results: VignetteResult[] }) {
           : "Practice with help doesn't change your Level Up scores."}
         {skipped > 0 && ` ${skipped} skipped as not learned yet, and not scored.`}
       </p>
+      <NextOnToday current="vignette" />
       <div className="flex flex-wrap gap-3">
-        <GhostButton onClick={() => window.location.assign("/train/vignette?start=1")}>Another block</GhostButton>
-        <Link href="/train" className="px-5 py-2.5 rounded-xl border border-border text-sm">Back to training</Link>
+        <GhostButton onClick={() => window.location.assign(fromToday ? withToday("/train/vignette?start=1") : "/train/vignette?start=1")}>Another block</GhostButton>
+        {!fromToday && <Link href="/train" className="px-5 py-2.5 rounded-xl border border-border text-sm">Back to training</Link>}
       </div>
     </div>
   );

@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Search, Sparkles, X } from "lucide-react";
 import type { RootEntry } from "@/lib/vocab/roots";
 import { ROOT_GROUPS, ROOTS, type RootCard } from "@/lib/vocab/roots-data";
-import { GRADE_LABELS, type Grade } from "@/lib/vocab/shared";
+import { GRADE_LABELS, isExtraRoot, type Grade } from "@/lib/vocab/shared";
+import { useAnswerPick } from "@/components/quiz/useAnswerPick";
 import { cn } from "@/lib/utils";
 import { api, ErrorBox, GhostButton, Panel, PrimaryButton } from "./shared";
 
@@ -24,11 +25,14 @@ export function RootsDeck() {
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const synced = useRef(false);
+  /** Graded since the last load, so the counts keep up during a quiz. */
+  const [graded, setGraded] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     try {
       const d = await api<{ roots: RootEntry[] }>("/api/vocab/roots");
       setRoots(d.roots);
+      setGraded([]);
       setNow(Date.now());
       // First visit: pull in the roots from words already in your bank.
       if (!d.roots.length && !synced.current) {
@@ -49,6 +53,9 @@ export function RootsDeck() {
 
   const byId = useMemo(() => new Map((roots ?? []).map((r) => [r.id, r])), [roots]);
   const due = useMemo(() => (roots ?? []).filter((r) => isDue(r, now)), [roots, now]);
+  const left = due.filter((r) => !graded.includes(r.id));
+  // Roots you chose to start today are extra: they're in this quiz but not in today's due reviews.
+  const extraLeft = left.filter((r) => isExtraRoot(r, now)).length;
   const mastered = (roots ?? []).filter((r) => r.mastered).length;
   const fresh = ROOTS.filter((r) => !byId.has(r.id));
 
@@ -66,8 +73,9 @@ export function RootsDeck() {
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-4 gap-2 text-center">
-        <Mini label="Due" value={due.length} />
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
+        <Mini label="Due" value={left.length - extraLeft} />
+        <Mini label="New today" value={extraLeft} />
         <Mini label="Learning" value={roots.length - mastered} />
         <Mini label="Mastered" value={mastered} />
         <Mini label="Not started" value={fresh.length} />
@@ -76,7 +84,7 @@ export function RootsDeck() {
       <div className="flex gap-1 border border-border rounded-xl p-1 text-sm w-fit">
         {(
           [
-            ["quiz", `Quiz${due.length ? ` (${due.length})` : ""}`],
+            ["quiz", `Quiz${left.length ? ` (${left.length})` : ""}`],
             ["browse", "Browse all"],
           ] as [View, string][]
         ).map(([v, label]) => (
@@ -94,7 +102,7 @@ export function RootsDeck() {
 
       {view === "quiz" ? (
         due.length ? (
-          <RootQuiz key={due.map((r) => r.id).join()} cards={due} onDone={load} />
+          <RootQuiz key={due.map((r) => r.id).join()} cards={due} onDone={load} onGraded={(id) => setGraded((xs) => [...xs, id])} />
         ) : (
           <Panel className="text-center space-y-3">
             <p className="font-semibold">Nothing due right now</p>
@@ -126,7 +134,8 @@ function Mini({ label, value }: { label: string; value: number }) {
 
 // ── Quiz ──
 
-function RootQuiz({ cards, onDone }: { cards: RootEntry[]; onDone: () => void }) {
+/** `onGraded` runs once a grade is saved; `left` is how many cards remain after it. */
+export function RootQuiz({ cards, onDone, onGraded }: { cards: RootEntry[]; onDone: () => void; onGraded: (id: string, left: number) => void }) {
   const [queue] = useState(() => shuffle(cards));
   const [i, setI] = useState(0);
   const [intro, setIntro] = useState(() => queue[0]?.reviews === 0);
@@ -135,6 +144,7 @@ function RootQuiz({ cards, onDone }: { cards: RootEntry[]; onDone: () => void })
   const [tally, setTally] = useState({ right: 0, total: 0 });
   const card = queue[i];
   const q = useMemo(() => (card ? makeQuestion(card) : null), [card]);
+  const { chosen, choose, check } = useAnswerPick(q, picked !== null, submit);
 
   if (!card || !q) {
     return (
@@ -147,7 +157,7 @@ function RootQuiz({ cards, onDone }: { cards: RootEntry[]; onDone: () => void })
     );
   }
 
-  function choose(k: number) {
+  function submit(k: number) {
     if (picked !== null || !q) return;
     setPicked(k);
     const correct = k === q.answer;
@@ -163,9 +173,11 @@ function RootQuiz({ cards, onDone }: { cards: RootEntry[]; onDone: () => void })
 
   async function grade(g: Grade) {
     setBusy(true);
-    await api("/api/vocab/roots", { action: "review", id: card.id, grade: g }).catch(() => {});
-    setBusy(false);
     const n = i + 1;
+    await api("/api/vocab/roots", { action: "review", id: card.id, grade: g })
+      .then(() => onGraded(card.id, queue.length - n))
+      .catch(() => {});
+    setBusy(false);
     setI(n);
     setPicked(null);
     setIntro(queue[n]?.reviews === 0);
@@ -202,10 +214,11 @@ function RootQuiz({ cards, onDone }: { cards: RootEntry[]; onDone: () => void })
               <button
                 key={k}
                 disabled={picked !== null}
+                aria-pressed={chosen === k}
                 onClick={() => choose(k)}
                 className={cn(
                   "text-left px-4 py-3 rounded-xl border text-sm",
-                  picked === null && "border-border hover:border-violet-400/60",
+                  picked === null && (chosen === k ? "border-violet-500 bg-violet-500/10" : "border-border hover:border-violet-400/60"),
                   picked !== null && k === q.answer && "border-emerald-500 text-emerald-600",
                   picked === k && k !== q.answer && "border-rose-500 text-rose-600",
                   picked !== null && k !== q.answer && picked !== k && "border-border opacity-60",
@@ -215,6 +228,12 @@ function RootQuiz({ cards, onDone }: { cards: RootEntry[]; onDone: () => void })
               </button>
             ))}
           </div>
+
+          {picked === null && (
+            <PrimaryButton disabled={chosen === null} onClick={check}>
+              Check
+            </PrimaryButton>
+          )}
 
           {picked !== null && (
             <div className="space-y-3 border-t border-border pt-3">
@@ -240,7 +259,7 @@ function RootQuiz({ cards, onDone }: { cards: RootEntry[]; onDone: () => void })
                 </div>
               ) : (
                 <PrimaryButton loading={busy} onClick={() => grade(1)}>
-                  Next (comes back soon)
+                  Next (comes back tomorrow)
                 </PrimaryButton>
               )}
             </div>
