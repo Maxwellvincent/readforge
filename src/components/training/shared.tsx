@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { VignetteSpot } from "@/lib/training/guided";
 import type { ErrorTag } from "@/lib/training/skills";
 import { ERROR_TAGS } from "@/lib/training/skills";
 
@@ -21,6 +22,8 @@ export async function api<T>(url: string, body?: unknown): Promise<T> {
 export interface TrainingProfile {
   hints: Record<string, number>;
   vignetteLevel: number;
+  /** How much help vignettes give you, and case length; null before your first guided block. */
+  vignetteSpot: VignetteSpot | null;
   dueRecall: number;
   firstSessionAt: string | null;
   pilotWeek: number;
@@ -31,7 +34,7 @@ export function useTrainingProfile() {
   useEffect(() => {
     api<TrainingProfile>("/api/training/profile")
       .then(setProfile)
-      .catch(() => setProfile({ hints: {}, vignetteLevel: 1, dueRecall: 0, firstSessionAt: null, pilotWeek: 1 }));
+      .catch(() => setProfile({ hints: {}, vignetteLevel: 1, vignetteSpot: null, dueRecall: 0, firstSessionAt: null, pilotWeek: 1 }));
   }, []);
   return profile;
 }

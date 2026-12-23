@@ -8,6 +8,7 @@
 // Rows are returned in the snake_case shape the training UI already uses.
 import { Timestamp } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
+import { readSpot, type VignetteSpot } from "./guided";
 import { nextCheck, toStage, type RecallStage } from "./recallSchedule";
 import type { AttemptRow } from "./stats";
 
@@ -254,6 +255,15 @@ export async function saveSession(
 
   await batch.commit();
   return sessionRef.id;
+}
+
+// ── Vignette training: how much help you're on (users/{uid}/trainingMeta/vignette) ──
+export async function getVignetteSpot(uid: string): Promise<VignetteSpot | null> {
+  return readSpot((await userRef(uid).collection("trainingMeta").doc("vignette").get()).data());
+}
+
+export async function setVignetteSpot(uid: string, spot: VignetteSpot): Promise<void> {
+  await userRef(uid).collection("trainingMeta").doc("vignette").set(spot);
 }
 
 // ── Reading interests (users/{uid}.readingInterests) ──

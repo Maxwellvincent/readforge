@@ -90,7 +90,7 @@ export function TodayPlan({
   const vignette: Step = {
     key: "vignette",
     label: "Vignette Speed",
-    why: "Question first, find the clues, one-line summary, about 90 seconds a stem.",
+    why: "Question first, then what each finding means. Guided at first; the help and then the clock change as you improve.",
     minutes: 10,
     href: "/train/vignette?start=1",
     done: vignetteDone,
