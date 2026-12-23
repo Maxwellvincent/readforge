@@ -5,7 +5,7 @@ export const REASONING_RULES = `"findings" is the correct thought process, one s
 Reason the way a careful clinician does, seeing only the case up to that sentence:
 - "meaning" is what the finding tells you ON ITS OWN, as if you had read nothing else. A nonspecific finding stays nonspecific. Never use later findings, never name a triad or syndrome whose other parts haven't appeared yet, and never jump to the final diagnosis.
 - "open" is what is still reasonably possible after this step, given only the sentences so far. Start broad: cover every organ or process that fits (fever with right upper quadrant pain leaves the gallbladder, bile ducts, liver, right kidney, pancreas and right lower lung). Shorten it only when a finding justifies it. Reuse the same wording for an item from step to step. Use 3-6 items at first; the last step may leave one.
-- "link" is what this finding changes given the earlier ones: what it makes more likely, what it makes less likely, and why. For the first step, say what to look for next. Say "less likely" unless the finding truly rules something out.
+- "link" is what this finding changes given the earlier ones: what it makes more likely, what it makes less likely, and why. For the first step, say what to look for next. Say "less likely", not "rules out", unless the finding truly makes something impossible. Weakness of the hips and thighs makes a muscle or neuromuscular junction problem more likely than a nerve one, but some nerve disorders, such as Guillain-Barré syndrome, can start there too, so nerve stays possible until another finding argues against it. The same goes for "choiceNotes", "conclusion" and "explanation".
 - Name the diagnosis as the answer only at the step where the clues together support it over the alternatives.
 Write for a student who has not been taught this disease yet and explain any term you use. If the question isn't about a disease (a study, a conversation), use the same steps for the possible readings of the situation. Never refer to choices by letter.`;
 
@@ -31,6 +31,10 @@ export function jumpsAhead(findings: Finding[], diagnosis: string): number[] {
     return tooNarrow || tooSure ? [i] : [];
   });
 }
+
+/** Steps that claim certainty. Sometimes that's right, so this only asks for a second look. */
+export const overclaims = (findings: Finding[]): number[] =>
+  findings.flatMap((f, i) => (/\brul(e|es|ed|ing) out\b|\bexclud(e|es|ed|ing)\b|\b(cannot|can't|can only) be\b/i.test(`${f.meaning} ${f.link}`) ? [i] : []));
 
 /** Last resort when a rewrite still jumps: drop the sentences that name the diagnosis too early. */
 export function trimJumps(findings: Finding[], diagnosis: string): Finding[] {

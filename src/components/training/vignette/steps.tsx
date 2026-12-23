@@ -3,9 +3,11 @@
 import { useState } from "react";
 import { BookmarkPlus, Check, Lightbulb, Undo2, X } from "lucide-react";
 import type { Finding, MeaningGrade, Vignette } from "@/lib/training/ai";
+import { verdictOf, type Verdict } from "@/lib/training/guided";
 import { lessLikely } from "@/lib/training/reasoning";
 import { cn } from "@/lib/utils";
 import { api, GhostButton, PrimaryButton, ScaleRow, TextArea } from "../shared";
+import { Dictate, joinSpoken } from "../Dictate";
 
 /** The case. Tap lines when `onToggle` is given; otherwise it's plain text with some lines highlighted. */
 export function CaseLines({
@@ -65,7 +67,7 @@ function SaveTerm({ f, source }: { f: Finding; source: string }) {
 
 /**
  * The correct thought process, one clue at a time: what it says on its own, what it changes, and what's still possible.
- * Shown after you answer, right or wrong. `under` adds what you wrote or a control to each step.
+ * `under` adds a note or a control to each step.
  */
 export function ThoughtProcess({ v, under }: { v: Vignette; under?: (i: number) => React.ReactNode }) {
   return (
@@ -139,66 +141,97 @@ export function Hints({ v, shown, onMore }: { v: Vignette; shown: number; onMore
 }
 const hintsFor = (v: Vignette) => [v.asks, ...v.findings.filter((f) => f.hint).map((f) => `Look at "${f.finding}". ${f.hint}`)].filter(Boolean);
 
-export interface MeaningDraft {
-  text: string;
-  unknown: boolean;
-}
-export const EMPTY_DRAFT: MeaningDraft = { text: "", unknown: false };
-export const draftDone = (d: MeaningDraft | undefined) => !!d && (d.unknown || d.text.trim().length >= 3);
+const PILL: Record<Verdict, string> = {
+  "got it": "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
+  partly: "bg-yellow-500/15 text-yellow-800 dark:text-yellow-400",
+  missed: "bg-red-500/15 text-red-700 dark:text-red-400",
+};
+const VERDICT_LABEL: Record<Verdict, string> = { "got it": "Got it", partly: "Partly", missed: "Missed" };
 
-/** Say what each line tells you. "I don't know" is an answer: it marks a knowledge gap, not a reading miss. */
-export function MeaningFields({
-  v,
-  lines,
-  drafts,
-  onChange,
+/** One line on one clue, after answering. Always skippable, and never part of the answer's score. */
+export function ClueLine({
+  f,
+  correct,
+  onDone,
+  grade,
 }: {
-  v: Vignette;
-  lines: number[];
-  drafts: Record<number, MeaningDraft>;
-  onChange: (line: number, d: MeaningDraft) => void;
+  f: Finding;
+  correct: boolean;
+  /** Grades the line; throws if grading fails. */
+  grade: (text: string) => Promise<MeaningGrade>;
+  onDone: (r: { verdict: Verdict | "skipped"; unknown?: boolean }) => void;
 }) {
-  return (
-    <div className="space-y-4">
-      {lines.map((i) => {
-        const d = drafts[i] ?? EMPTY_DRAFT;
-        const label = v.sentences[i];
-        return (
-          <div key={i} className="space-y-1.5">
-            <p className="font-medium reading-sm">{label}</p>
-            <TextArea
-              rows={2}
-              aria-label={`What this tells you: ${label}`}
-              className="min-h-16"
-              value={d.text}
-              disabled={d.unknown}
-              onChange={(e) => onChange(i, { ...d, text: e.target.value })}
-              placeholder={d.unknown ? "Marked as not known yet" : "What does it tell you? If it could be several things, list them."}
-            />
-            <div className="flex flex-wrap gap-2">
-              <GhostButton
-                aria-pressed={d.unknown}
-                className={cn("px-3 py-1.5", d.unknown && "border-primary bg-primary/10")}
-                onClick={() => onChange(i, { ...d, unknown: !d.unknown })}
-              >
-                {d.unknown ? "Marked: don't know yet" : "I don't know what this means"}
-              </GhostButton>
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<{ verdict: Verdict; note: string } | null>(null);
 
-/** What you wrote for a clue, under its explanation. */
-export function YourMeaning({ draft, grade }: { draft: MeaningDraft | undefined; grade: MeaningGrade | undefined }) {
-  if (draft?.unknown) return <p className="text-sm text-muted-foreground">You marked this as not known yet.</p>;
-  if (!draft?.text) return null;
+  async function check() {
+    if (busy || listening || text.trim().length < 3) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const g = await grade(text);
+      const verdict = verdictOf(g.score);
+      setResult({ verdict, note: g.note });
+      onDone({ verdict });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't check that. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <p className="text-sm text-muted-foreground">
-      You wrote: &ldquo;{draft.text}&rdquo; {grade?.note}
-    </p>
+    <div className="rounded-xl border border-border px-4 py-3 space-y-3">
+      <p className="reading-sm">
+        <span className="font-medium">{correct ? "Quick check." : "A clue worth another look."}</span> What does it tell you?
+      </p>
+      <p className="font-medium reading-sm">&ldquo;{f.finding}&rdquo;</p>
+      {result ? (
+        <div className="space-y-2 reading-sm">
+          <p>You wrote: &ldquo;{text}&rdquo;</p>
+          <p>
+            <span className={cn("px-2 py-0.5 rounded-md text-sm font-semibold", PILL[result.verdict])}>{VERDICT_LABEL[result.verdict]}</span> {result.note}
+          </p>
+          <p>
+            <span className="font-medium">On its own:</span> {f.meaning}
+          </p>
+        </div>
+      ) : (
+        <>
+          <TextArea
+            rows={1}
+            aria-label={`What this tells you: ${f.finding}`}
+            className="min-h-12"
+            value={text}
+            disabled={busy}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              void check();
+            }}
+            placeholder="One line. If it could be several things, say so."
+          />
+          {error && <p className="text-sm text-red-700 dark:text-red-400">{error}</p>}
+          <div className="flex flex-wrap gap-2">
+            <PrimaryButton className="py-2" loading={busy} disabled={listening || text.trim().length < 3} onClick={check}>
+              Check
+            </PrimaryButton>
+            <GhostButton disabled={busy} onClick={() => onDone({ verdict: "skipped", unknown: true })}>
+              I don&apos;t know this one
+            </GhostButton>
+            <GhostButton disabled={busy} onClick={() => onDone({ verdict: "skipped" })}>
+              Skip
+            </GhostButton>
+          </div>
+          {!busy && <Dictate onText={(t) => setText((a) => joinSpoken(a, t))} onListening={setListening} />}
+          <p className="text-sm text-muted-foreground">This doesn&apos;t change your score for the question.</p>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -212,13 +245,10 @@ export function AnswerStep({
   crossed,
   locked,
   blocked,
-  loading,
-  failed,
   onChoose,
   onCross,
   onLock,
   onConfidence,
-  confidence,
 }: {
   v: Vignette;
   choice: number | null;
@@ -226,14 +256,10 @@ export function AnswerStep({
   locked: boolean;
   /** Something to do before locking in, e.g. "Tap at least one line first". */
   blocked?: string | null;
-  loading: boolean;
-  /** Grading failed: offer to send it again. */
-  failed: boolean;
   onChoose: (i: number) => void;
   onCross: (i: number) => void;
   onLock: () => void;
   onConfidence: (n: number) => void;
-  confidence: number | null;
 }) {
   return (
     <div className="space-y-4">
@@ -293,11 +319,7 @@ export function AnswerStep({
           {choice === null ? "Pick an answer" : blocked || "Lock in answer"}
         </PrimaryButton>
       ) : (
-        <>
-          <ScaleRow label="How sure are you?" value={confidence} onChange={(n) => !loading && onConfidence(n)} low="Guess" high="Sure" />
-          {loading && <p className="text-sm text-muted-foreground">Checking your answer…</p>}
-          {failed && confidence !== null && <PrimaryButton onClick={() => onConfidence(confidence)}>Check it again</PrimaryButton>}
-        </>
+        <ScaleRow label="How sure are you?" value={null} onChange={onConfidence} low="Guess" high="Sure" />
       )}
     </div>
   );

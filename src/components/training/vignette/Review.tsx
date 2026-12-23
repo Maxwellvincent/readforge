@@ -2,13 +2,13 @@
 
 import Link from "next/link";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
-import type { MeaningGrade, Vignette } from "@/lib/training/ai";
-import { longestStep, paceSeconds, STEP1_SECONDS, unaided, type VignetteResult } from "@/lib/training/guided";
+import type { Vignette } from "@/lib/training/ai";
+import { paceSeconds, STEP1_SECONDS, unaided, type Verdict, type VignetteResult } from "@/lib/training/guided";
 import { cn } from "@/lib/utils";
 import { withToday } from "@/lib/training/plan";
 import { NextOnToday, useFromToday } from "../NextOnToday";
 import { fmt, GhostButton, Panel, ScorePill } from "../shared";
-import { ThoughtProcess, YourMeaning, type MeaningDraft } from "./steps";
+import { ThoughtProcess } from "./steps";
 
 export function Review({
   v,
@@ -16,11 +16,10 @@ export function Review({
   choice,
   crossed,
   picked,
-  task,
-  oneLiner,
-  drafts,
-  grades,
-  feedback,
+  line,
+  waiting,
+  open,
+  onOpen,
   onUnknown,
 }: {
   v: Vignette;
@@ -28,11 +27,13 @@ export function Review({
   choice: number | null;
   crossed: number[];
   picked: number[];
-  task: string;
-  oneLiner: string;
-  drafts: Record<number, MeaningDraft>;
-  grades: MeaningGrade[];
-  feedback: { task: string; compress: string };
+  /** The one-line question about a clue, when there is one. */
+  line: React.ReactNode;
+  /** That line is still open, so nothing below may give its answer away. */
+  waiting: boolean;
+  /** Is the thought process showing? */
+  open: boolean;
+  onOpen: (open: boolean) => void;
   /** Say afterwards which findings you didn't know (when you weren't asked to explain them). */
   onUnknown: (finding: number) => void;
 }) {
@@ -64,38 +65,41 @@ export function Review({
             );
           })}
         </div>
-        {!r.correct && choice !== null && v.choiceNotes[choice] && (
+        {!waiting && !r.correct && choice !== null && v.choiceNotes[choice] && (
           <p className="reading-sm">
             <span className="font-medium">Why not {String.fromCharCode(65 + choice)}:</span> {v.choiceNotes[choice]}
           </p>
         )}
       </div>
 
-      <ThoughtProcess
+      {line}
+
+      {!waiting && (
+        <GhostButton aria-expanded={open} onClick={() => onOpen(!open)}>
+          {open ? "Hide the thought process" : "See the thought process"}
+        </GhostButton>
+      )}
+      {!waiting && open && <ThoughtProcess
         v={v}
         under={(i) => {
-          const f = v.findings[i];
           const res = r.findings[i];
           const marked = res?.meaning === "unknown";
           return (
             <>
-              <YourMeaning draft={drafts[f.sentence]} grade={grades.find((g) => g.sentence === f.sentence)} />
               {res?.spotted === false && <p className="text-sm text-muted-foreground">You didn&apos;t tap this line, so this one is a reading miss.</p>}
-              {r.stage !== 3 && (
-                <GhostButton
-                  aria-pressed={marked}
-                  className={cn("px-3 py-1.5", marked && "border-primary bg-primary/10")}
-                  onClick={() => onUnknown(i)}
-                >
-                  {marked ? "Marked: didn't know" : "I didn't know this"}
-                </GhostButton>
-              )}
+              <GhostButton
+                aria-pressed={marked}
+                className={cn("px-3 py-1.5", marked && "border-primary bg-primary/10")}
+                onClick={() => onUnknown(i)}
+              >
+                {marked ? "Marked: didn't know" : "I didn't know this"}
+              </GhostButton>
             </>
           );
         }}
-      />
+      />}
 
-      {v.choiceNotes.length > 0 && (
+      {!waiting && v.choiceNotes.length > 0 && (
         <details className="rounded-xl border border-border px-4 py-3">
           <summary className="cursor-pointer text-sm text-muted-foreground">Every choice explained</summary>
           <ul className="space-y-2 pt-3 reading-sm">
@@ -110,53 +114,32 @@ export function Review({
 
       {r.stage >= 3 && <TimeBreakdown r={r} />}
 
-      {(r.attention !== null || r.task !== null || r.compression !== null) && (
-        <div className="space-y-3 border-t border-border pt-4">
-          {r.attention !== null && (
-            <div>
-              <p className="text-sm flex flex-wrap items-center gap-2">
-                <span className="font-medium">Lines you tapped</span> <ScorePill score={r.attention} />
-              </p>
-              <div className="space-y-1 mt-2">
-                {v.sentences.map((s, i) => {
-                  const needed = v.relevant.includes(i);
-                  const chose = picked.includes(i);
-                  return (
-                    <p
-                      key={i}
-                      className={cn(
-                        "px-3 py-1 rounded-lg reading-sm",
-                        needed && chose ? "bg-emerald-500/15"
-                          : needed ? "bg-yellow-500/15"
-                          : chose ? "bg-red-500/10 line-through decoration-red-400/50"
-                          : "text-muted-foreground"
-                      )}
-                    >
-                      {s}
-                    </p>
-                  );
-                })}
-                <p className="text-xs text-muted-foreground pt-1">Green = found · Yellow = missed · Struck = noise you picked</p>
-              </div>
-            </div>
-          )}
-          {r.task !== null && (
-            <div>
-              <p className="text-sm flex flex-wrap items-center gap-2">
-                <span className="font-medium">Read the question right</span> <ScorePill score={r.task} />
-              </p>
-              <p className="text-sm mt-1">You wrote: &ldquo;{task}&rdquo;</p>
-              {feedback.task && <p className="text-sm text-muted-foreground">{feedback.task}</p>}
-            </div>
-          )}
-          {r.compression !== null && (
-            <div>
-              <p className="text-sm flex flex-wrap items-center gap-2">
-                <span className="font-medium">One-line summary</span> <ScorePill score={r.compression} />
-              </p>
-              <p className="text-sm mt-1">You wrote: &ldquo;{oneLiner}&rdquo;</p>
-              <p className="text-sm"><span className="font-medium">Model:</span> {v.oneLiner}</p>
-              {feedback.compress && <p className="text-sm text-muted-foreground">{feedback.compress}</p>}
+      {!waiting && r.attention !== null && (
+        <div className="border-t border-border pt-4">
+          <p className="text-sm flex flex-wrap items-center gap-2">
+            <span className="font-medium">Lines you tapped</span> <ScorePill score={r.attention} />
+          </p>
+          {open && (
+            <div className="space-y-1 mt-2">
+              {v.sentences.map((s, i) => {
+                const needed = v.relevant.includes(i);
+                const chose = picked.includes(i);
+                return (
+                  <p
+                    key={i}
+                    className={cn(
+                      "px-3 py-1 rounded-lg reading-sm",
+                      needed && chose ? "bg-emerald-500/15"
+                        : needed ? "bg-yellow-500/15"
+                        : chose ? "bg-red-500/10 line-through decoration-red-400/50"
+                        : "text-muted-foreground"
+                    )}
+                  >
+                    {s}
+                  </p>
+                );
+              })}
+              <p className="text-xs text-muted-foreground pt-1">Green = found · Yellow = missed · Struck = noise you picked</p>
             </div>
           )}
         </div>
@@ -177,15 +160,14 @@ function TimeBreakdown({ r }: { r: VignetteResult }) {
       ? r.openedFirst === "case"
         ? [["Case, before you'd seen the question", t.case], ["Question and choices, and any rereading", t.question]] as const
         : [["Question and choices", t.question], ["Case, and choosing", t.case]] as const
-      : [["Question", t.question], ["Case", t.case], ["Choosing", t.answer]] as const;
-  const long = longestStep(t);
+      : [["Question", t.question], ["Case, and choosing", t.case]] as const;
   return (
     <div className="rounded-xl border border-border px-4 py-3 space-y-2 text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="font-medium">Where your time went</span>
         <span className="font-mono">
           {fmt(total)}
-          {r.stage === 4 && <span className="text-muted-foreground"> of {fmt(STEP1_SECONDS)}</span>}
+          <span className="text-muted-foreground"> of {fmt(STEP1_SECONDS)}</span>
         </span>
       </div>
       {rows.map(([label, s]) => (
@@ -207,7 +189,7 @@ function TimeBreakdown({ r }: { r: VignetteResult }) {
         <p>You opened the question first.</p>
       ) : (
         <p className="text-muted-foreground">
-          Most of it went {long.label === "in the case" ? long.label : `on ${long.label}`}. Writing time isn&apos;t counted.
+          {total <= STEP1_SECONDS ? "That's within Step 1 pace." : "Slower than Step 1 pace, and that's fine here. Pace starts to count in Exam."}
         </p>
       )}
     </div>
@@ -229,6 +211,8 @@ export function BlockSummary({ results }: { results: VignetteResult[] }) {
   const knew = all.filter((f) => f.meaning === "knew").length;
   const gaps = all.filter((f) => f.meaning === "unknown" || f.meaning === "partly");
   const missed = all.filter((f) => f.spotted === false).length;
+  const lines = done.flatMap((r) => (r.written && r.written !== "skipped" ? [r.written] : []));
+  const said = (x: Verdict) => lines.filter((l) => l === x).length;
   // A dash, not a zero, when this block never asked.
   const tapped = all.some((f) => f.spotted !== null);
   const asked = all.some((f) => f.meaning !== null);
@@ -253,6 +237,13 @@ export function BlockSummary({ results }: { results: VignetteResult[] }) {
         </Panel>
       </div>
 
+      {lines.length > 0 && (
+        <p className="text-sm">
+          <span className="font-medium">Clues you explained:</span> {said("got it")} got it, {said("partly")} partly, {said("missed")} missed. This is kept apart from your answer
+          score.
+        </p>
+      )}
+
       {gaps.length > 0 && (
         <Panel className="space-y-2">
           <p className="text-sm font-medium">Findings to learn</p>
@@ -264,7 +255,7 @@ export function BlockSummary({ results }: { results: VignetteResult[] }) {
 
       {(timed !== null || caseFirst > 0) && (
         <Panel className="space-y-3">
-          {timed !== null && <p className="text-sm">Average time without writing: <span className="font-mono font-medium">{fmt(timed)}</span>. Step 1 allows about {fmt(STEP1_SECONDS)}.</p>}
+          {timed !== null && <p className="text-sm">Average time per case: <span className="font-mono font-medium">{fmt(timed)}</span>. Step 1 allows about {fmt(STEP1_SECONDS)}.</p>}
           {exam.length > 0 && <p className="text-sm">You opened the question first on {exam.length - caseFirst} of {exam.length} exam-style cases.</p>}
           {clocked.length > 2 && (
             <ResponsiveContainer width="100%" height={180}>

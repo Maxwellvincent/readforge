@@ -1,7 +1,7 @@
 import { slideText, slideWords, type Slide } from "./slides";
 import { extractJSON, generate, hasLLM } from "@/lib/ai/client";
 import { relabelExplanation } from "@/lib/levels/normalize";
-import { jumpsAhead, REASONING_RULES, trimJumps } from "./reasoning";
+import { jumpsAhead, overclaims, REASONING_RULES, trimJumps } from "./reasoning";
 import { difficultyRules, drawSystem, drawTarget, drawTask } from "./step1";
 import type { DiagnosticPassage, IdeaUnit } from "./passages";
 import { knownIds, recapUnits, scoreRecap, type RecapRow, type RecapUnit, type UnitStatus } from "./recap";
@@ -455,7 +455,7 @@ export interface Vignette {
   diagnosis: string; // "" when the question isn't about a disease
   conclusion: string; // from the clues to the answer
   choiceNotes: string[]; // why each choice fits or doesn't, in the same order as choices
-  oneLiner: string; // model compression
+  choiceClues: number[]; // for each choice, the index in findings that decides it; -1 if not given
   explanation: string;
   /** The body system the app asked for (absent when you chose the topic). */
   system?: string;
@@ -517,7 +517,7 @@ Return:
   "diagnosis": "<the condition the case describes, or an empty string if there isn't one>",
   "conclusion": "<1-3 sentences: how the findings together lead to the answer to the question>",
   "choiceNotes": ["<for each choice, in order: 1 sentence on which finding supports it or argues against it>"],
-  "oneLiner": "<the stem compressed to one sentence of what matters>",
+  "choiceClues": [<for each choice, in order: the "sentence" index of the one finding that argues most strongly against it, or for the right answer, supports it most>],
   "explanation": "<why the answer is right and which details were noise>"
 }`;
   const make = async () => normalizeVignette(await askJSON<unknown>(prompt, 5500), topic ? undefined : system, target.percentRight);
@@ -526,14 +526,14 @@ Return:
     console.error("generateVignette: retrying", err);
     return make();
   });
-  return jumpsAhead(v.findings, v.diagnosis).length ? { ...v, findings: await rethink(v) } : v;
+  return jumpsAhead(v.findings, v.diagnosis).length || overclaims(v.findings).length ? { ...v, findings: await rethink(v) } : v;
 }
 
-/** The first draft named the diagnosis before the clues did. Ask for just the thought process again. */
+/** The first draft claimed more than the clues allow. Ask for just the thought process again. */
 async function rethink(v: Vignette): Promise<Finding[]> {
   try {
     const raw = await askJSON<unknown>(
-      `The thought process below jumps ahead of the evidence: a step names the diagnosis, or drops the alternatives, before the findings support it. Rewrite it.
+      `The thought process below may claim more than the evidence allows: a step names the diagnosis or drops the alternatives before the findings support it, or says something is ruled out when it is only less likely. Rewrite it.
 
 CASE:
 ${v.sentences.map((s, i) => `${i}. ${s}`).join("\n")}
@@ -605,6 +605,7 @@ export function normalizeVignette(raw: unknown, system?: string, percentRight = 
   }
   const notes = (Array.isArray(o.choiceNotes) ? o.choiceNotes : []).map((c) => String(c).replace(/^\s*\(?[A-Ea-e][).:]\s+/, ""));
   const findings = normalizeFindings(o.findings, sentences.length);
+  const clues = (Array.isArray(o.choiceClues) ? o.choiceClues : []).map((s) => (s === null || s === "" ? -1 : findings.findIndex((f) => f.sentence === Number(s))));
   if (!findings.length) throw new Error("The vignette came back without its key findings. Try again.");
   return {
     topic: String(o.topic ?? "Clinical vignette").slice(0, 160),
@@ -622,47 +623,8 @@ export function normalizeVignette(raw: unknown, system?: string, percentRight = 
     conclusion: relabelExplanation(String(o.conclusion ?? "").trim(), order),
     // Only usable if there's one per choice; otherwise we can't tell which is which.
     choiceNotes: notes.length === choices.length ? order.map((i) => notes[i]) : [],
-    oneLiner: String(o.oneLiner ?? ""),
+    choiceClues: clues.length === choices.length ? order.map((i) => clues[i]) : [],
     explanation: relabelExplanation(String(o.explanation ?? ""), order),
-  };
-}
-
-export async function gradeCompression(args: {
-  vignette: Vignette;
-  oneLiner: string;
-  task: string; // student's restatement of what the question asks, written BEFORE seeing the stem
-}): Promise<{ score: number; taskScore: number; feedback: string; taskFeedback: string; compressFeedback: string }> {
-  const v = args.vignette;
-  const letters = "ABCDE";
-  const prompt = `Grade two short things a student wrote during a timed clinical-vignette drill. Be fair and generous with brief wording.
-
-QUESTION (lead-in): ${v.leadIn}
-ANSWER CHOICES:
-${v.choices.map((c, i) => `${letters[i]}. ${c}`).join("\n")}
-CORRECT ANSWER: ${letters[v.answer]}. ${v.choices[v.answer]}
-EXPLANATION (this is right; never contradict it): ${v.explanation}
-STEM: ${v.sentences.join(" ")}
-MODEL ONE-LINER: ${v.oneLiner}
-
-1) RESTATEMENT, written after reading ONLY the question, BEFORE the stem was shown, so the student could not know any finding or number from the stem:
-"""${args.task.slice(0, 300)}"""
-taskScore (0-100): does it point at what the question asks for (e.g. "the diagnosis", "the drug's adverse effect", "is the screen positive")? A few words that name the right target score 85-100, even if casual. Score low only if it targets something the question doesn't ask. Never mark down for missing stem details or for brevity.
-
-2) ONE-LINER, written after reading the stem:
-"""${args.oneLiner.slice(0, 600)}"""
-score (0-100): does it keep the findings that decide the CORRECT ANSWER and drop the noise? Judge against the correct answer and explanation above.
-
-Return: { "taskScore": <0-100>, "taskFeedback": "<1 sentence on the restatement>", "score": <0-100>, "compressFeedback": "<1 sentence on the one-liner>" }`;
-  const raw = await askJSON<Record<string, unknown>>(prompt, 600);
-  const num = (x: unknown) => Math.max(0, Math.min(100, Math.round(Number(x) || 0)));
-  const taskFeedback = String(raw.taskFeedback ?? "");
-  const compressFeedback = String(raw.compressFeedback ?? raw.feedback ?? "");
-  return {
-    score: num(raw.score),
-    taskScore: num(raw.taskScore),
-    taskFeedback,
-    compressFeedback,
-    feedback: [taskFeedback, compressFeedback].filter(Boolean).join(" "),
   };
 }
 
@@ -691,7 +653,7 @@ QUESTION: ${v.leadIn}
 
 ${items.map((it, i) => `${i + 1}. FINDING: ${it.f.finding}\nON ITS OWN: ${it.f.meaning}\nSTILL POSSIBLE AT THIS POINT: ${it.f.open.join("; ") || "not listed"}\nWITH THE EARLIER FINDINGS: ${it.f.link}\nSTUDENT: """${it.text}"""`).join("\n\n")}
 
-Grade the idea, not the wording. 80-100: says what the finding means, or names reasonable possibilities for it, or correctly says how it narrows the case. Saying that a nonspecific finding could be several things is a good answer. 40-79: partly right, vague, or settles on one diagnosis when the finding still leaves several (say so in the note). 0-39: wrong, or only repeats the finding.
+Grade the idea, not the wording. 80-100: says what the finding means, or names reasonable possibilities for it, or correctly says how it narrows the case. Saying that a nonspecific finding could be several things is a good answer. So is a reasonable possibility that isn't listed above, or a broad one ("could be nerve or muscle"): never mark it down for being less specific than the text; add the missing detail in the note instead. 40-79: partly right, vague, or settles on one diagnosis when the finding still leaves several (say so in the note). 0-39: wrong, or only repeats the finding. In the note, say "less likely" unless the finding truly makes something impossible.
 Return: { "grades": [{ "n": <finding number>, "score": <0-100>, "note": "<one short sentence: what was right, or what to fix>" }] }`;
   const raw = await askJSON<unknown>(prompt, 900);
   const o = (raw ?? {}) as Record<string, unknown>;
