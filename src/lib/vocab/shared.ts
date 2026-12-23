@@ -75,6 +75,13 @@ export function suggestExplain(meaning: number, concept: number | null, nudged: 
   return { grade: gradeFromScore(meaning), why: "" };
 }
 
+/** Nudge for a saved meaning that isn't one, or null. You can always save your version anyway. */
+export function meaningNudge(word: string, kind: unknown): string | null {
+  if (kind === "cause") return `That sounds like a cause of ${word}. What is the word itself?`;
+  if (kind === "effect") return `That sounds like an effect of ${word}. What is the word itself?`;
+  if (kind === "wrong") return `That doesn't match the definition of ${word}. Take another look?`;
+  return null;
+}
 
 // Categories keep a growing Word Bank browsable: medical words by body system, the rest by theme.
 export type WordCategory = "medical" | "general";

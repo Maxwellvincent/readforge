@@ -115,3 +115,19 @@ Return {
 }`;
   return cleanExplainGrade(await askJSON<unknown>(prompt, 400));
 }
+
+/** What a student's own meaning describes: the word itself, or only a cause or effect of it. */
+export async function classifyMeaning(args: { word: string; definition: string; myMeaning: string }): Promise<unknown> {
+  const prompt = `A medical student wrote their own meaning for a word they are saving. Decide what it describes.
+
+WORD: ${args.word}
+DEFINITION: ${args.definition}
+STUDENT'S MEANING: """${args.myMeaning.slice(0, 500)}"""
+
+Return { "kind": "meaning" | "cause" | "effect" | "wrong" }
+"meaning": it says what the word is, even loosely, partly, or through a picture or analogy. Also use this when it gives the meaning plus causes or effects, and whenever you are unsure.
+"cause": it gives only something that leads to it, not what it is.
+"effect": it gives only what it leads to, not what it is.
+"wrong": it contradicts the definition.`;
+  return (await askJSON<{ kind?: unknown }>(prompt, 60)).kind;
+}

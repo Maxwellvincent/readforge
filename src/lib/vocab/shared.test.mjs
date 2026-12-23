@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bestConcept, cleanExplainGrade, needsNudge, nudgeText, suggestExplain } from "./shared.ts";
+import { bestConcept, cleanExplainGrade, meaningNudge, needsNudge, nudgeText, suggestExplain } from "./shared.ts";
 
 const roots = [{ part: "oligo-" }, { part: "hydr-" }, { part: "amnios" }];
 
@@ -68,4 +68,16 @@ test("the fill-in can't lower the concept you already showed", () => {
   assert.equal(bestConcept(90, 60), 90);
   assert.equal(bestConcept(null, 60), 60);
   assert.equal(bestConcept(null, null), null);
+});
+
+test("a saved meaning that is only a cause gets a nudge naming that", () => {
+  assert.match(meaningNudge("oligohydramnios", "cause"), /a cause of oligohydramnios/);
+  assert.match(meaningNudge("oligohydramnios", "effect"), /an effect of oligohydramnios/);
+  assert.match(meaningNudge("oligohydramnios", "wrong"), /doesn't match/);
+});
+
+test("a good saved meaning, or an unreadable check, never gets in the way", () => {
+  assert.equal(meaningNudge("dyspnea", "meaning"), null);
+  assert.equal(meaningNudge("dyspnea", undefined), null);
+  assert.equal(meaningNudge("dyspnea", "banana"), null);
 });

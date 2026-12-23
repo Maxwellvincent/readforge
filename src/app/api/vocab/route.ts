@@ -1,4 +1,4 @@
-import { categorizeWords, defineWord } from "@/lib/vocab/ai";
+import { categorizeWords, classifyMeaning, defineWord } from "@/lib/vocab/ai";
 import {
   addToInbox,
   deleteWord,
@@ -11,6 +11,7 @@ import {
   updateMeaning,
   wordId,
 } from "@/lib/vocab/store";
+import { meaningNudge } from "@/lib/vocab/shared";
 import { addRootsFromWord } from "@/lib/vocab/roots";
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
 
@@ -61,8 +62,20 @@ export async function POST(request: Request) {
       await removeFromInbox(user.uid, String(body.id));
       return Response.json({ ok: true });
     }
+    // Is your meaning the word itself, or only a cause or effect? A failed check never blocks saving.
+    if (body.action === "check-meaning") {
+      const word = String(body.word ?? "");
+      const kind = await classifyMeaning({
+        word,
+        definition: String(body.definition ?? ""),
+        myMeaning: String(body.myMeaning ?? ""),
+      }).catch((e) => console.error("Meaning check failed:", e));
+      return Response.json({ nudge: meaningNudge(word, kind) });
+    }
     if (body.action === "meaning") {
-      await updateMeaning(user.uid, body.id, String(body.myMeaning ?? ""));
+      const myMeaning = String(body.myMeaning ?? "").trim();
+      if (!myMeaning) return Response.json({ error: "Write the meaning in your own words first." }, { status: 400 });
+      await updateMeaning(user.uid, body.id, myMeaning);
       return Response.json({ ok: true });
     }
     // Words saved before categories existed get sorted in batches of 40.
