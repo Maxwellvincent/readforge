@@ -259,7 +259,7 @@ export function TextPicker({ kind, selectedKey, onPick }: { kind: TextKind; sele
             <div className="min-w-0 flex-1">
               {selected && !list.fallback && (
                 <p>
-                  {selected.author && <>By {selected.author}. </>}
+                  {selected.author && <>By {selected.author.replace(/\.$/, "")}. </>}
                   Passage from {selected.source}
                   {selected.license && <> ({selected.license})</>}.{" "}
                   {selected.url && (
