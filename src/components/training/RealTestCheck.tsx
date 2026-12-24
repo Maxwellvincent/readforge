@@ -70,10 +70,10 @@ export function RealTestCheck({ test }: { test: TestSummary }) {
   );
 }
 
-export function Bar({ label, pct, fill }: { label: string; pct: number; fill: string }) {
+function Bar({ label, pct, fill }: { label: string; pct: number; fill: string }) {
   return (
     <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-1 text-sm">
-      <span className="sm:w-32 shrink-0 text-muted-foreground">{label}</span>
+      <span className="sm:w-24 shrink-0 text-muted-foreground">{label}</span>
       <span className="order-last sm:order-none w-full sm:w-auto sm:flex-1 h-2.5">
         <span className={`block h-full rounded-r ${fill}`} style={{ width: `${pct}%` }} />
       </span>

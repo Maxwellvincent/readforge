@@ -26,36 +26,21 @@ export interface RealPassage {
   source: PassageSource;
 }
 
-interface Classic {
-  id: number;
-  nonfiction?: boolean;
-  note?: string;
-}
-
 /**
  * Public-domain fiction and essays on Project Gutenberg. Title and author shown
  * to you are read from the book file itself, so a wrong id here can't mislabel a passage.
  */
-const CLASSICS: Classic[] = [
+const CLASSICS: { id: number; nonfiction?: boolean; note?: string }[] = [
   { id: 1342 }, { id: 158 }, { id: 84 }, { id: 98 }, { id: 1400 }, { id: 2701 }, { id: 64317 }, { id: 174 },
   { id: 345 }, { id: 1661 }, { id: 1260 }, { id: 768 }, { id: 2554 }, { id: 28054 }, { id: 5200 }, { id: 43 },
   { id: 219 }, { id: 145 }, { id: 1952 }, { id: 2814 }, { id: 76 }, { id: 25344 }, { id: 160 }, { id: 35 },
   { id: 36 }, { id: 1184 }, { id: 514 }, { id: 541 }, { id: 4217 }, { id: 1399 },
   { id: 1080, nonfiction: true }, { id: 205, nonfiction: true }, { id: 1228, nonfiction: true }, { id: 3600, nonfiction: true },
-];
-
-const DATED = "A historical text. Judge how it argues; its medicine is out of date.";
-
-/** Public-domain books that argue a case, across subjects, for the reasoning skills. */
-const ARGUMENTS: Classic[] = [
-  // Law and politics
-  { id: 34901 }, { id: 3420 }, { id: 1404 }, { id: 7370 }, { id: 408 }, { id: 6456 },
-  // Philosophy
-  { id: 11224 }, { id: 9662 }, { id: 5116 }, { id: 5827 }, { id: 852 },
-  // Science and medicine
-  { id: 1228 }, { id: 2700, note: DATED }, { id: 12439, note: DATED },
-  // Literary criticism
-  { id: 57795 }, { id: 64457 }, { id: 5429 }, { id: 5428 },
+  // Essays and studies that build a point step by step: Mill, Wollstonecraft, Du Bois, Hume, James, Russell, Woolf, Eliot, Johnson.
+  { id: 34901, nonfiction: true }, { id: 3420, nonfiction: true }, { id: 408, nonfiction: true }, { id: 9662, nonfiction: true }, { id: 5116, nonfiction: true },
+  { id: 5827, nonfiction: true }, { id: 64457, nonfiction: true }, { id: 57795, nonfiction: true }, { id: 5429, nonfiction: true },
+  // Holmes and Nightingale on medicine.
+  { id: 2700, nonfiction: true, note: "A historical text. Its medicine is out of date." }, { id: 12439, nonfiction: true, note: "A historical text. Its medicine is out of date." },
 ];
 
 /** Words per passage by difficulty (1-5). */
@@ -124,8 +109,8 @@ async function gutenberg(id: number) {
   return book;
 }
 
-async function classicPassage(target: number, from: Classic[], exclude: Set<string>): Promise<RealPassage | null> {
-  const pool = shuffle(from);
+async function classicPassage(target: number, nonfiction: boolean | null, exclude: Set<string>): Promise<RealPassage | null> {
+  const pool = shuffle(CLASSICS.filter((c) => nonfiction === null || !!c.nonfiction === nonfiction));
   for (const c of pool.slice(0, 2)) {
     const book = await gutenberg(c.id).catch(() => null);
     if (!book) continue;
@@ -204,19 +189,18 @@ async function articlePassages(interests: string[], target: number, max: number)
 const pools = new Map<string, { at: number; items: Promise<RealPassage[]> }>();
 const POOL_MS = 3 * 60 * 1000;
 
-async function fetchPool(uid: string | null, kind: "literature" | "argument" | "essay" | "reading", target: number, n: number): Promise<RealPassage[]> {
+async function fetchPool(uid: string | null, kind: "literature" | "essay" | "reading", target: number, n: number): Promise<RealPassage[]> {
   const tasks: Promise<RealPassage[]>[] = [];
   const one = (p: Promise<RealPassage | null>) => p.then((x) => (x ? [x] : []));
   if (kind === "literature") {
     if (uid) tasks.push(timed(one(yourBookPassage(uid, target)), 6000, []));
-    for (let i = 0; i < Math.min(n, 4); i++) tasks.push(timed(one(classicPassage(target, CLASSICS.filter((c) => !c.nonfiction), new Set())), 10000, []));
+    for (let i = 0; i < Math.min(n, 4); i++) tasks.push(timed(one(classicPassage(target, false, new Set())), 10000, []));
   } else {
     const interests = uid ? await timed(getInterests(uid), 3000, [] as string[]) : [];
     tasks.push(timed(paperPassages(interests, target, Math.ceil(n / 2)), 10000, []));
     tasks.push(timed(articlePassages(interests, target, Math.ceil(n / 2)), 12000, []));
-    // Tone also suits classic essays (Swift, Thoreau, Darwin, Montaigne).
-    if (kind === "argument") for (let i = 0; i < 3; i++) tasks.push(timed(one(classicPassage(target, ARGUMENTS, new Set())), 10000, []));
-    if (kind === "essay") for (let i = 0; i < 2; i++) tasks.push(timed(one(classicPassage(target, CLASSICS.filter((c) => c.nonfiction), new Set())), 10000, []));
+    // Classic essays join the papers and articles; argument and tone suit them best.
+    for (let i = 0; i < (kind === "essay" ? 2 : 1); i++) tasks.push(timed(one(classicPassage(target, true, new Set())), 10000, []));
   }
   const found = (await Promise.all(tasks)).flat();
   return shuffle([...new Map(found.map((p) => [p.key, p])).values()]);
@@ -230,7 +214,7 @@ export async function realPassages(uid: string | null, skillId: LevelSkillId, di
   const skill = SKILL_BY_ID[skillId];
   if (!skill?.passage || skill.area === "clinical") return [];
   const target = targetWords(difficulty);
-  const kind = skill.area === "literature" ? "literature" : skill.area === "reasoning" ? "argument" : skill.id === "purpose_tone" ? "essay" : "reading";
+  const kind = skill.area === "literature" ? "literature" : skill.id === "argument" || skill.id === "purpose_tone" ? "essay" : "reading";
   const key = `${uid}:${kind}:${target}`;
   let pool = pools.get(key);
   if (!pool || Date.now() - pool.at > POOL_MS) {

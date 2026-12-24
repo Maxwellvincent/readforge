@@ -1,8 +1,6 @@
 import { generateQuestions } from "@/lib/levels/ai";
-import { difficultyFor, isReasoning, LEVEL_SKILLS, SKILL_BY_ID, type AreaId, type LevelSkillId } from "@/lib/levels/skills";
+import { difficultyFor, LEVEL_SKILLS, SKILL_BY_ID, type AreaId, type LevelSkillId } from "@/lib/levels/skills";
 import { dueQuestions, getTestSummary, recordTestAnswer } from "@/lib/levels/realTest";
-import { dueLinkQuestions, getLinkSummary, recordLinkAnswer } from "@/lib/levels/hiddenLink";
-import { getReasoningLog, logReasoning } from "@/lib/levels/reasoningLog";
 import { getHistory, getState, getStates, recordAnswer, recordPlacement } from "@/lib/levels/store";
 import { addToLearn, listToLearn, removeToLearn } from "@/lib/levels/toLearn";
 import { requireUser, serverError, unauthorized } from "@/lib/training/server";
@@ -16,21 +14,19 @@ export async function GET() {
   if (!user) return unauthorized();
   try {
     const states = await getStates(user.uid); // may re-score older rows, which also writes today's history
-    const [history, toLearn, realTest, linkCheck, reasoning] = await Promise.all([
+    const [history, toLearn, realTest] = await Promise.all([
       getHistory(user.uid),
       listToLearn(user.uid).catch(() => []),
       getTestSummary(user.uid).catch(() => null),
-      getLinkSummary(user.uid).catch(() => null),
-      getReasoningLog(user.uid).catch(() => null),
     ]);
-    return Response.json({ states, history, toLearn, realTest, linkCheck, reasoning });
+    return Response.json({ states, history, toLearn, realTest });
   } catch (err) {
     return serverError(err, "Level Up error");
   }
 }
 
 // { action: "questions", skill, real }      → next batch at your current difficulty; real: a due real-test passage goes first
-// { action: "answer", skill, correct, stem, practice, … } → updated score; practice: answered in Level Up itself; reasoning adds words, seconds, difficulty, field
+// { action: "answer", skill, correct, stem, practice } → updated score; practice: answered in Level Up itself
 // { action: "test-answer", id, choice }     → real-test answer, marked here; state of the skill it scored
 // { action: "placement", area }             → 1 easier + 1 harder question per skill in the area
 // { action: "placed", results }             → starting scores from placement
@@ -44,8 +40,7 @@ export async function POST(request: Request) {
     const skill = body.skill as LevelSkillId;
     if (body.action === "questions") {
       if (!SKILL_BY_ID[skill]) return Response.json({ error: "Unknown skill" }, { status: 400 });
-      const due = SKILL_BY_ID[skill].area === "reasoning" ? dueLinkQuestions : (uid: string) => dueQuestions(uid, skill);
-      const real = body.real ? await due(user.uid).catch(() => []) : [];
+      const real = body.real ? await dueQuestions(user.uid, skill).catch(() => []) : [];
       if (real.length) return Response.json({ questions: real });
       const state = await getState(user.uid, skill);
       const difficulty = difficultyFor(state.score);
@@ -55,21 +50,13 @@ export async function POST(request: Request) {
     }
     if (body.action === "answer") {
       if (!SKILL_BY_ID[skill]) return Response.json({ error: "Unknown skill" }, { status: 400 });
-      const state = await recordAnswer(user.uid, skill, !!body.correct, String(body.stem ?? ""), body.practice === true);
-      // The score is what matters; losing one timing isn't worth failing the answer.
-      if (isReasoning(skill)) await logReasoning(user.uid, skill, !!body.correct, body).catch((e) => console.error("Reasoning log failed:", e));
-      return Response.json(state);
+      return Response.json(await recordAnswer(user.uid, skill, !!body.correct, String(body.stem ?? ""), body.practice === true));
     }
     if (body.action === "test-answer") {
-      if (await recordLinkAnswer(user.uid, String(body.id), Number(body.choice))) return Response.json({ state: null });
       return Response.json({ state: await recordTestAnswer(user.uid, String(body.id), Number(body.choice)) });
     }
     if (body.action === "placement") {
-      const inArea = LEVEL_SKILLS.filter((s) => s.area === (body.area as AreaId));
-      // Skills added since you were placed get their own short test; the rest keep their scores.
-      const states = await getStates(user.uid);
-      const fresh = inArea.filter((s) => !states[s.id].placed && !states[s.id].answered);
-      const skills = fresh.length ? fresh : inArea;
+      const skills = LEVEL_SKILLS.filter((s) => s.area === (body.area as AreaId));
       // One slow or unreadable reply shouldn't sink the whole test.
       const settled = await Promise.allSettled(
         skills.map(async (s) => {

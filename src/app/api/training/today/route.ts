@@ -12,8 +12,8 @@ export async function GET() {
   if (!user) return unauthorized();
   try {
     const [data, states] = await Promise.all([todayData(user.uid), getStates(user.uid)]);
-    const { weakest, weakestSkill, practicedAt, reasoning } = levelFocus(states);
-    return Response.json({ data, weakest, weakestSkill, practicedAt, reasoning } satisfies PlanInput);
+    const { weakest, weakestSkill, practicedAt } = levelFocus(states);
+    return Response.json({ data, weakest, weakestSkill, practicedAt } satisfies PlanInput);
   } catch (err) {
     return serverError(err, "Today's list error");
   }

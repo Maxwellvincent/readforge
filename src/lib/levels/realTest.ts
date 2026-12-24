@@ -9,7 +9,6 @@
 // comparable.
 import { adminDb } from "@/lib/firebase/admin";
 import type { LevelQuestion } from "./ai";
-import { middle80 } from "./chance";
 import naep from "./naep.json";
 import type { LevelSkillId } from "./skills";
 import { recordAnswer } from "./store";
@@ -86,16 +85,7 @@ export async function dueQuestions(uid: string, skill: LevelSkillId): Promise<Le
       name: `U.S. Department of Education, NAEP ${set.year} Reading Assessment, grade 12`,
       url: TOOL_URL,
     },
-    test: {
-      id: i.id,
-      skill: i.skill,
-      scored: true,
-      kind: "Real test passage",
-      result: `${i.national}% of 12th graders nationwide got this right.`,
-      note: set.note,
-      number: set.items.indexOf(i) + 1,
-      of: set.items.length,
-    },
+    test: { id: i.id, skill: i.skill, national: i.national, note: set.note, number: set.items.indexOf(i) + 1, of: set.items.length },
   }));
 }
 
@@ -165,4 +155,22 @@ export function summarize(done: TestAnswer[], now = Date.now()): TestSummary {
 
 export async function getTestSummary(uid: string): Promise<TestSummary> {
   return summarize(await answers(uid));
+}
+
+/** 10th and 90th percentile of the number right when each question is right with its own chance. */
+function middle80(chances: number[]): [number, number] {
+  let dist = [1];
+  for (const p of chances) {
+    const next = new Array(dist.length + 1).fill(0);
+    dist.forEach((d, k) => {
+      next[k] += d * (1 - p);
+      next[k + 1] += d * p;
+    });
+    dist = next;
+  }
+  const at = (q: number) => {
+    let sum = 0;
+    return Math.max(0, dist.findIndex((d) => (sum += d) >= q));
+  };
+  return [at(0.1), at(0.9)];
 }
