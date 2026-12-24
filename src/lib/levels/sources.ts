@@ -16,6 +16,8 @@ export interface PassageSource {
   name: string;
   url?: string;
   date?: string;
+  /** Something to know before reading it. */
+  note?: string;
 }
 
 export interface RealPassage {
@@ -28,12 +30,17 @@ export interface RealPassage {
  * Public-domain fiction and essays on Project Gutenberg. Title and author shown
  * to you are read from the book file itself, so a wrong id here can't mislabel a passage.
  */
-const CLASSICS: { id: number; nonfiction?: boolean }[] = [
+const CLASSICS: { id: number; nonfiction?: boolean; note?: string }[] = [
   { id: 1342 }, { id: 158 }, { id: 84 }, { id: 98 }, { id: 1400 }, { id: 2701 }, { id: 64317 }, { id: 174 },
   { id: 345 }, { id: 1661 }, { id: 1260 }, { id: 768 }, { id: 2554 }, { id: 28054 }, { id: 5200 }, { id: 43 },
   { id: 219 }, { id: 145 }, { id: 1952 }, { id: 2814 }, { id: 76 }, { id: 25344 }, { id: 160 }, { id: 35 },
   { id: 36 }, { id: 1184 }, { id: 514 }, { id: 541 }, { id: 4217 }, { id: 1399 },
   { id: 1080, nonfiction: true }, { id: 205, nonfiction: true }, { id: 1228, nonfiction: true }, { id: 3600, nonfiction: true },
+  // Essays and studies that build a point step by step: Mill, Wollstonecraft, Du Bois, Hume, James, Russell, Woolf, Eliot, Johnson.
+  { id: 34901, nonfiction: true }, { id: 3420, nonfiction: true }, { id: 408, nonfiction: true }, { id: 9662, nonfiction: true }, { id: 5116, nonfiction: true },
+  { id: 5827, nonfiction: true }, { id: 64457, nonfiction: true }, { id: 57795, nonfiction: true }, { id: 5429, nonfiction: true },
+  // Holmes and Nightingale on medicine.
+  { id: 2700, nonfiction: true, note: "A historical text. Its medicine is out of date." }, { id: 12439, nonfiction: true, note: "A historical text. Its medicine is out of date." },
 ];
 
 /** Words per passage by difficulty (1-5). */
@@ -114,7 +121,7 @@ async function classicPassage(target: number, nonfiction: boolean | null, exclud
     return {
       key,
       text,
-      source: { kind: "book", title: book.title, author: book.author, name: "Project Gutenberg", url: `https://www.gutenberg.org/ebooks/${c.id}` },
+      source: { kind: "book", title: book.title, author: book.author, name: "Project Gutenberg", url: `https://www.gutenberg.org/ebooks/${c.id}`, note: c.note },
     };
   }
   return null;
@@ -192,8 +199,8 @@ async function fetchPool(uid: string | null, kind: "literature" | "essay" | "rea
     const interests = uid ? await timed(getInterests(uid), 3000, [] as string[]) : [];
     tasks.push(timed(paperPassages(interests, target, Math.ceil(n / 2)), 10000, []));
     tasks.push(timed(articlePassages(interests, target, Math.ceil(n / 2)), 12000, []));
-    // Argument and tone also suit classic essays (Swift, Thoreau, Darwin, Montaigne).
-    if (kind === "essay") for (let i = 0; i < 2; i++) tasks.push(timed(one(classicPassage(target, true, new Set())), 10000, []));
+    // Classic essays join the papers and articles; argument and tone suit them best.
+    for (let i = 0; i < (kind === "essay" ? 2 : 1); i++) tasks.push(timed(one(classicPassage(target, true, new Set())), 10000, []));
   }
   const found = (await Promise.all(tasks)).flat();
   return shuffle([...new Map(found.map((p) => [p.key, p])).values()]);

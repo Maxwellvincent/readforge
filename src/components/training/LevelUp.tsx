@@ -569,7 +569,27 @@ function PassageCredit({ q }: { q: LevelQuestion }) {
           </a>
         </>
       )}
+      {s.note && <span className="block mt-1">{s.note}</span>}
     </p>
+  );
+}
+
+/** The lines that lead to the answer, in the order you'd think them through. */
+function StepsFromText({ steps }: { steps: NonNullable<LevelQuestion["steps"]> }) {
+  return (
+    <div className="mt-3 rounded-xl border border-border p-4 text-foreground">
+      <p className="text-sm font-medium mb-3">How the text gets you there</p>
+      <ol>
+        {steps.map((s, i) => (
+          <li key={i} className="relative pl-6 pb-4 last:pb-0">
+            {i < steps.length - 1 && <span aria-hidden className="absolute left-[5px] top-3 bottom-[-0.4rem] w-0.5 bg-border" />}
+            <span aria-hidden className="absolute left-0 top-2 w-3 h-3 rounded-full bg-[var(--sky-ink)]" />
+            <p className="reading-sm italic">“{s.quote}”</p>
+            <p className="reading-sm text-muted-foreground">{s.means}</p>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }
 
@@ -634,6 +654,7 @@ function QuestionCard({
             </p>
           )}
           <p>{q.explanation}</p>
+          {q.steps && <StepsFromText steps={q.steps} />}
         </div>
       )}
     </div>
